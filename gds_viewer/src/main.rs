@@ -31,14 +31,27 @@ fn main() -> ExitCode {
         None => "GDS viewer".to_string(),
     };
     let result = eframe::run_native(
-        &title,
-        eframe::NativeOptions::default(),
+        // Fixed app name: it also names the folder where eframe stores data
+        // (recent files), so it must not change from run to run.
+        "gds_viewer",
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_maximized(true)
+                .with_title(title),
+            // Keep opening maximized instead of restoring the last window size.
+            persist_window: false,
+            ..Default::default()
+        },
         Box::new(move |cc| {
             // Labels act like UI text, not documents: no text selection or I-beam cursor.
             cc.egui_ctx
                 .all_styles_mut(|style| style.interaction.selectable_labels = false);
             app::install_fonts(&cc.egui_ctx);
-            Ok(Box::new(app::App::new(initial)))
+            let recent = cc
+                .storage
+                .and_then(|s| eframe::get_value(s, app::RecentFiles::STORAGE_KEY))
+                .unwrap_or_default();
+            Ok(Box::new(app::App::new(initial, recent)))
         }),
     );
     if let Err(e) = result {

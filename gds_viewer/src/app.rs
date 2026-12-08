@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -16,8 +16,8 @@ use crate::{
 
 /// The eframe app: menu bar, file dialog, and one tab per open document.
 pub struct App {
-    docs: Vec<Document>,
-    /// Index into `docs` of the tab being shown (meaningless while `docs` is empty).
+    tabs: Vec<Tab>,
+    /// Index into `tabs` of the tab being shown (meaningless while `tabs` is empty).
     active: usize,
     /// Source of unique document ids; never reused, so a new tab can't pick up
     /// widget state left behind by a closed one.
@@ -27,64 +27,227 @@ pub struct App {
     error: Option<String>,
     /// Last title sent to the window, to only send it when it changes.
     title: String,
+    recent: RecentFiles,
+}
+
+/// One tab: an open document, or an empty tab (Ctrl+T) showing the start
+/// screen. Opening a file while an empty tab is active fills that tab.
+enum Tab {
+    Start { id: Id },
+    Doc(Document),
+}
+
+impl Tab {
+    fn id(&self) -> Id {
+        match self {
+            Tab::Start { id } => *id,
+            Tab::Doc(doc) => doc.id,
+        }
+    }
+
+    fn doc(&self) -> Option<&Document> {
+        match self {
+            Tab::Doc(doc) => Some(doc),
+            Tab::Start { .. } => None,
+        }
+    }
+
+    /// Text shown on the tab, and its hover text.
+    fn label(&self) -> (String, String) {
+        match self {
+            Tab::Start { .. } => ("New Tab".into(), "New Tab".into()),
+            Tab::Doc(doc) => (display_name(Path::new(&doc.file_name)), doc.file_name.clone()),
+        }
+    }
+}
+
+/// Files opened recently, newest first. Saved between sessions with eframe's
+/// storage (see `App::save` and `main`).
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RecentFiles {
+    paths: Vec<PathBuf>,
+}
+
+impl RecentFiles {
+    pub const STORAGE_KEY: &str = "recent_files";
+    const MAX: usize = 10;
+
+    /// Moves `path` to the front (stored as an absolute path, so it can be
+    /// reopened whatever folder the app is started from).
+    pub fn add(&mut self, path: &Path) {
+        let path = canonical(path);
+        self.paths.retain(|p| *p != path);
+        self.paths.insert(0, path);
+        self.paths.truncate(Self::MAX);
+    }
+
+    pub fn remove(&mut self, path: &Path) {
+        self.paths.retain(|p| p != path);
+    }
+
+    pub fn clear(&mut self) {
+        self.paths.clear();
+    }
+
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+}
+
+/// Absolute path with `.`/`..` and symlinks resolved, so the same file reached
+/// by different paths compares equal. Falls back to `path` as given if the
+/// file can't be resolved (e.g. it doesn't exist).
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// File name of `path` for display, falling back to the whole path.
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 const OPEN_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+const NEW_TAB_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::T);
 const CLOSE_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
+const CLOSE_ALL_SHORTCUT: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::W);
+// Ctrl, not Cmd, also on macOS: Cmd+Tab is the system app switcher.
+const NEXT_TAB_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
+const PREV_TAB_SHORTCUT: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Tab);
 
 impl App {
     /// `initial`: a file already loaded from the command line, with its name.
-    pub fn new(initial: Option<(GDSII, String)>) -> Self {
+    /// `recent`: the recent-files list saved by the previous session.
+    pub fn new(initial: Option<(GDSII, String)>, recent: RecentFiles) -> Self {
         let start_dir = std::env::current_dir().unwrap_or_default();
         let mut app = Self {
-            docs: vec![],
+            tabs: vec![],
             active: 0,
             next_doc_id: 0,
             title: String::new(),
             file_dialog: FileDialog::new()
-                .title("Open GDSII file")
+                .title("Open GDSII files")
                 .initial_directory(start_dir)
                 .add_file_filter_extensions("GDSII", vec!["gds", "gds2", "gdsii", "GDS"])
                 .default_file_filter("GDSII"),
             error: None,
+            recent,
         };
         if let Some((gds, name)) = initial {
+            app.recent.add(Path::new(&name));
             app.add_tab(gds, name);
         }
         app
     }
 
-    /// Opens `path` in a new tab and switches to it.
+    /// Opens `path` in a new tab and switches to it. A file that is already
+    /// open is not loaded again: its tab is brought to the front instead.
     fn open(&mut self, path: &Path) {
+        let key = canonical(path);
+        if let Some(index) = self.tabs.iter().position(|t| t.doc().is_some_and(|d| d.path == key)) {
+            self.active = index;
+            self.recent.add(path);
+            return;
+        }
         match load(path) {
-            Ok(gds) => self.add_tab(gds, path.display().to_string()),
-            Err(e) => self.error = Some(format!("Cannot open {}:\n{e}", path.display())),
+            Ok(gds) => {
+                self.recent.add(path);
+                self.add_tab(gds, path.display().to_string());
+            }
+            Err(e) => {
+                // A recent file that has since been deleted or moved: forget it.
+                if !path.exists() {
+                    self.recent.remove(path);
+                }
+                self.report_error(format!("Cannot open {}:\n{e}", path.display()));
+            }
         }
     }
 
-    fn add_tab(&mut self, gds: GDSII, name: String) {
-        let id = Id::unique(("document", self.next_doc_id));
-        self.next_doc_id += 1;
-        self.docs.push(Document::new(gds, name, id));
-        self.active = self.docs.len() - 1;
+    /// Opens every file picked in the dialog, each in its own tab.
+    fn open_all(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            self.open(&path);
+        }
     }
 
-    /// Closes tab `index`. Removing the `Document` from `docs` drops it, which
+    /// Shows `message` in the error popup, after any error not yet dismissed
+    /// (several files may fail in one multi-file open).
+    fn report_error(&mut self, message: String) {
+        match &mut self.error {
+            Some(existing) => {
+                existing.push_str("\n\n");
+                existing.push_str(&message);
+            }
+            None => self.error = Some(message),
+        }
+    }
+
+    /// Shows a newly opened document: in the active tab if that is an empty
+    /// tab, otherwise in a new tab at the end.
+    fn add_tab(&mut self, gds: GDSII, name: String) {
+        let id = self.next_tab_id();
+        let mut doc = Document::new(gds, name, id);
+        doc.path = canonical(Path::new(&doc.file_name));
+        match self.tabs.get_mut(self.active) {
+            Some(tab @ Tab::Start { .. }) => *tab = Tab::Doc(doc),
+            _ => {
+                self.tabs.push(Tab::Doc(doc));
+                self.active = self.tabs.len() - 1;
+            }
+        }
+    }
+
+    /// Opens an empty tab with the start screen (Ctrl+T) and switches to it.
+    fn new_tab(&mut self) {
+        let id = self.next_tab_id();
+        self.tabs.push(Tab::Start { id });
+        self.active = self.tabs.len() - 1;
+    }
+
+    /// Moves `step` tabs right (negative: left), wrapping around at the ends.
+    fn cycle_tab(&mut self, step: isize) {
+        let n = self.tabs.len() as isize;
+        if n > 0 {
+            self.active = (self.active as isize + step).rem_euclid(n) as usize;
+        }
+    }
+
+    fn next_tab_id(&mut self) -> Id {
+        let id = Id::unique(("tab", self.next_doc_id));
+        self.next_doc_id += 1;
+        id
+    }
+
+    /// Closes tab `index`. Removing the `Document` from `tabs` drops it, which
     /// frees the parsed GDSII, the scene geometry and the layer styles; the
     /// widget state egui kept for it is removed explicitly.
     fn close_tab(&mut self, index: usize, ctx: &egui::Context) {
-        if index >= self.docs.len() {
+        if index >= self.tabs.len() {
             return;
         }
-        let doc = self.docs.remove(index);
-        doc.forget_ui_state(ctx);
-        drop(doc);
+        let tab = self.tabs.remove(index);
+        if let Tab::Doc(doc) = &tab {
+            doc.forget_ui_state(ctx);
+        }
+        drop(tab);
 
         // Keep showing the same tab if it was after the closed one; if the
         // active tab itself was closed, show its right neighbour (or the new last).
-        if index < self.active || self.active >= self.docs.len() {
+        if index < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
+    }
+
+    /// Closes every tab, freeing each document the same way `close_tab` does.
+    fn close_all_tabs(&mut self, ctx: &egui::Context) {
+        while !self.tabs.is_empty() {
+            self.close_tab(self.tabs.len() - 1, ctx);
+        }
+        self.active = 0;
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
@@ -92,13 +255,10 @@ impl App {
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO; // tabs touch each other
-                for (index, doc) in self.docs.iter().enumerate() {
-                    let label = Path::new(&doc.file_name)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| doc.file_name.clone());
+                for (index, t) in self.tabs.iter().enumerate() {
+                    let (label, tooltip) = t.label();
                     let active = index == self.active;
-                    if let Some(a) = tab(ui, &label, &doc.file_name, active, doc.id) {
+                    if let Some(a) = tab(ui, &label, &tooltip, active, t.id()) {
                         action = Some((index, a));
                     }
                 }
@@ -113,7 +273,7 @@ impl App {
 
     /// Window title follows the active tab.
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = match self.docs.get(self.active) {
+        let title = match self.tabs.get(self.active).and_then(Tab::doc) {
             Some(doc) => format!("GDS viewer — {}", doc.file_name),
             None => "GDS viewer".to_string(),
         };
@@ -124,16 +284,51 @@ impl App {
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        // Applied after the menu closure, which borrows self.
+        let mut open_recent: Option<PathBuf> = None;
+        let mut clear_recent = false;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                let new_tab = egui::Button::new("New tab")
+                    .shortcut_text(ui.ctx().format_shortcut(&NEW_TAB_SHORTCUT));
+                if ui.add(new_tab).clicked() {
+                    self.new_tab();
+                }
                 let open = egui::Button::new("Open…").shortcut_text(ui.ctx().format_shortcut(&OPEN_SHORTCUT));
                 if ui.add(open).clicked() {
-                    self.file_dialog.pick_file();
+                    self.file_dialog.pick_multiple();
                 }
+                ui.menu_button("Open Recent", |ui| {
+                    if self.recent.paths().is_empty() {
+                        ui.add_enabled(false, egui::Button::new("No recent files"));
+                    }
+                    for path in self.recent.paths() {
+                        // Files that no longer exist stay listed, greyed out.
+                        let exists = path.exists();
+                        let full = path.display().to_string();
+                        let item = ui
+                            .add_enabled(exists, egui::Button::new(display_name(path)))
+                            .on_hover_text(&full)
+                            .on_disabled_hover_text(format!("{full}\n(file not found)"));
+                        if item.clicked() {
+                            open_recent = Some(path.clone());
+                        }
+                    }
+                    ui.separator();
+                    let clear = egui::Button::new("Clear Recent Files");
+                    if ui.add_enabled(!self.recent.paths().is_empty(), clear).clicked() {
+                        clear_recent = true;
+                    }
+                });
                 let close = egui::Button::new("Close tab")
                     .shortcut_text(ui.ctx().format_shortcut(&CLOSE_SHORTCUT));
-                if ui.add_enabled(!self.docs.is_empty(), close).clicked() {
+                if ui.add_enabled(!self.tabs.is_empty(), close).clicked() {
                     self.close_tab(self.active, ui.ctx());
+                }
+                let close_all = egui::Button::new("Close all tabs")
+                    .shortcut_text(ui.ctx().format_shortcut(&CLOSE_ALL_SHORTCUT));
+                if ui.add_enabled(!self.tabs.is_empty(), close_all).clicked() {
+                    self.close_all_tabs(ui.ctx());
                 }
                 ui.separator();
                 if ui.button("Quit").clicked() {
@@ -141,6 +336,12 @@ impl App {
                 }
             });
         });
+        if clear_recent {
+            self.recent.clear();
+        }
+        if let Some(path) = open_recent {
+            self.open(&path);
+        }
     }
 
     fn error_popup(&mut self, ctx: &egui::Context) {
@@ -322,6 +523,167 @@ fn draw_labels<'a>(
     }
 }
 
+/// What the start screen asked for.
+enum StartAction {
+    Open,
+    OpenRecent(PathBuf),
+}
+
+/// Start screen shown when no file is open, centered in the window:
+///
+/// ```text
+/// GET STARTED
+/// +  Open File ……………… ctrl-o
+///
+/// RECENT
+///    AND2_X1.gds ……… testdata
+/// ```
+///
+/// Each row is a full-width click target that lights up on hover. Only recent
+/// files that still exist are listed here (at most `MAX_RECENT_SHOWN`).
+fn get_started(ui: &mut egui::Ui, shortcut: &str, recent: &RecentFiles) -> Option<StartAction> {
+    const WIDTH: f32 = 280.0;
+    const ROW_HEIGHT: f32 = 34.0;
+    const GAP: f32 = 10.0; // heading → rows
+    const SECTION_GAP: f32 = 24.0; // between sections
+    const MAX_RECENT_SHOWN: usize = 5;
+
+    let recent: Vec<&PathBuf> = recent
+        .paths()
+        .iter()
+        .filter(|p| p.exists())
+        .take(MAX_RECENT_SHOWN)
+        .collect();
+
+    let painter = ui.painter().clone();
+    let get_started = section_heading(&painter, "GET STARTED");
+    let recent_heading = section_heading(&painter, "RECENT");
+
+    let area = ui.available_rect_before_wrap();
+    let width = WIDTH.min(area.width() - 32.0).max(200.0);
+    let mut height = get_started.size().y + GAP + ROW_HEIGHT;
+    if !recent.is_empty() {
+        height += SECTION_GAP + recent_heading.size().y + GAP + ROW_HEIGHT * recent.len() as f32;
+    }
+    let block = egui::Rect::from_center_size(area.center(), egui::vec2(width, height));
+
+    let mut y = block.top();
+    let mut action = None;
+
+    painter.galley(egui::pos2(block.left() + START_INSET, y), get_started.clone(), Color32::PLACEHOLDER);
+    y += get_started.size().y + GAP;
+    let row = egui::Rect::from_min_size(egui::pos2(block.left(), y), egui::vec2(width, ROW_HEIGHT));
+    if start_row(ui, &painter, row, "open", Some("+"), "Open File", shortcut).clicked() {
+        action = Some(StartAction::Open);
+    }
+    y += ROW_HEIGHT;
+
+    if !recent.is_empty() {
+        y += SECTION_GAP;
+        painter.galley(egui::pos2(block.left() + START_INSET, y), recent_heading.clone(), Color32::PLACEHOLDER);
+        y += recent_heading.size().y + GAP;
+        for path in recent {
+            let row = egui::Rect::from_min_size(egui::pos2(block.left(), y), egui::vec2(width, ROW_HEIGHT));
+            // The parent folder's name, so same-named files can be told apart.
+            let folder = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let response = start_row(ui, &painter, row, path, None, &display_name(path), &folder)
+                .on_hover_text(path.display().to_string());
+            if response.clicked() {
+                action = Some(StartAction::OpenRecent(path.clone()));
+            }
+            y += ROW_HEIGHT;
+        }
+    }
+
+    action
+}
+
+const START_INSET: f32 = 10.0; // start-screen row padding; headings line up with it
+const START_HEADING: Color32 = Color32::from_rgb(120, 140, 162);
+const START_MUTED: Color32 = Color32::from_gray(135);
+const START_TEXT: Color32 = Color32::from_gray(228);
+
+/// Small, letter-spaced, uppercase monospace heading.
+fn section_heading(painter: &egui::Painter, text: &str) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::monospace(11.5),
+            color: START_HEADING,
+            extra_letter_spacing: 0.6,
+            ..Default::default()
+        },
+    );
+    painter.layout_job(job)
+}
+
+/// Single-line text cut to `max_width` with an ellipsis.
+fn elided(painter: &egui::Painter, text: &str, font: egui::FontId, color: Color32, max_width: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat { font_id: font, color, ..Default::default() },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
+/// One start-screen row: optional icon, label, and muted text on the right.
+/// The label gets the space the right-hand text doesn't need; both are cut
+/// with an ellipsis if they don't fit.
+fn start_row(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    row: egui::Rect,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    icon: Option<&str>,
+    label: &str,
+    right: &str,
+) -> egui::Response {
+    let response = ui
+        .interact(row, ui.scope_id().with(("start row", id_salt)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() {
+        painter.rect_filled(row, 4.0, Color32::from_white_alpha(12));
+    }
+
+    let y = row.center().y;
+    if let Some(icon) = icon {
+        painter.text(
+            egui::pos2(row.left() + START_INSET, y),
+            egui::Align2::LEFT_CENTER,
+            icon,
+            egui::FontId::proportional(18.0),
+            START_MUTED,
+        );
+    }
+    let label_left = row.left() + START_INSET + 24.0;
+    let inner_right = row.right() - START_INSET;
+
+    let right = elided(painter, right, egui::FontId::monospace(12.5), START_MUTED, (inner_right - label_left) * 0.45);
+    let right_left = inner_right - right.size().x;
+    painter.galley(
+        egui::pos2(right_left, y - right.size().y / 2.0),
+        right,
+        START_MUTED,
+    );
+
+    let label = elided(painter, label, egui::FontId::proportional(15.0), START_TEXT, right_left - label_left - 12.0);
+    painter.galley(egui::pos2(label_left, y - label.size().y / 2.0), label, START_TEXT);
+
+    response
+}
+
 /// Reads and parses a GDSII file. The parser still panics on records it doesn't
 /// support; that is turned into an error here so a bad file can't close the app.
 fn load(path: &Path) -> Result<GDSII, String> {
@@ -337,17 +699,42 @@ fn load(path: &Path) -> Result<GDSII, String> {
 }
 
 impl eframe::App for App {
+    /// Called by eframe on exit and every few seconds.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, RecentFiles::STORAGE_KEY, &self.recent);
+    }
+
+    /// Don't restore egui's widget state: tab ids restart at 0 every run, so a
+    /// new tab would pick up the panel state of an old session's tab.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if ui.input_mut(|i| i.consume_shortcut(&OPEN_SHORTCUT)) {
-            self.file_dialog.pick_file();
+            self.file_dialog.pick_multiple();
         }
-        if ui.input_mut(|i| i.consume_shortcut(&CLOSE_SHORTCUT)) {
+        if ui.input_mut(|i| i.consume_shortcut(&NEW_TAB_SHORTCUT)) {
+            self.new_tab();
+        }
+        // Shift variants first: the plain shortcut would also match them.
+        // Consumed here, before any widget, so Tab isn't also used to move
+        // keyboard focus.
+        if ui.input_mut(|i| i.consume_shortcut(&PREV_TAB_SHORTCUT)) {
+            self.cycle_tab(-1);
+        } else if ui.input_mut(|i| i.consume_shortcut(&NEXT_TAB_SHORTCUT)) {
+            self.cycle_tab(1);
+        }
+        // Ctrl+Shift+W first: Ctrl+W would also match it.
+        if ui.input_mut(|i| i.consume_shortcut(&CLOSE_ALL_SHORTCUT)) {
+            self.close_all_tabs(&ctx);
+        } else if ui.input_mut(|i| i.consume_shortcut(&CLOSE_SHORTCUT)) {
             self.close_tab(self.active, &ctx);
         }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        if !self.docs.is_empty() {
+        if !self.tabs.is_empty() {
             egui::Panel::top("tabs")
                 .exact_size(TAB_BAR_HEIGHT)
                 .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
@@ -355,23 +742,27 @@ impl eframe::App for App {
         }
 
         self.file_dialog.update(&ctx);
-        if let Some(path) = self.file_dialog.take_picked() {
-            self.open(&path);
+        if let Some(paths) = self.file_dialog.take_picked_multiple() {
+            self.open_all(paths);
         }
         self.error_popup(&ctx);
         self.update_title(&ctx);
 
-        match self.docs.get_mut(self.active) {
-            Some(doc) => doc.ui(ui),
-            None => {
+        match self.tabs.get_mut(self.active) {
+            Some(Tab::Doc(doc)) => doc.ui(ui),
+            // No tabs at all, or an empty tab: the start screen.
+            Some(Tab::Start { .. }) | None => {
+                let mut action = None;
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.centered_and_justified(|ui| {
-                        ui.weak(format!(
-                            "No file open — File → Open… ({})",
-                            ctx.format_shortcut(&OPEN_SHORTCUT)
-                        ));
-                    });
+                    // "Ctrl+O" → "ctrl-o", editor style.
+                    let shortcut = ctx.format_shortcut(&OPEN_SHORTCUT).to_lowercase().replace('+', "-");
+                    action = get_started(ui, &shortcut, &self.recent);
                 });
+                match action {
+                    Some(StartAction::Open) => self.file_dialog.pick_multiple(),
+                    Some(StartAction::OpenRecent(path)) => self.open(&path),
+                    None => {}
+                }
             }
         }
     }
@@ -387,6 +778,9 @@ pub struct Document {
     ui_state_ids: HashSet<Id>,
     gds: GDSII,
     file_name: String,
+    /// `canonical()` form of the file's path: identifies the file, so it isn't
+    /// opened twice.
+    path: PathBuf,
     scene: Scene,
     styles: BTreeMap<LayerKey, LayerStyle>,
     camera: Option<Camera>,
@@ -454,6 +848,7 @@ impl Document {
             ui_state_ids: HashSet::new(),
             scene: Scene::build(&gds.library, &first),
             gds,
+            path: PathBuf::from(&file_name),
             file_name,
             styles: BTreeMap::new(),
             camera: None,
@@ -918,7 +1313,7 @@ mod tests {
     use super::*;
 
     fn app_with_tabs(names: &[&str]) -> App {
-        let mut app = App::new(None);
+        let mut app = App::new(None, RecentFiles::default());
         for name in names {
             app.add_tab(GDSII::new(), name.to_string());
         }
@@ -926,7 +1321,7 @@ mod tests {
     }
 
     fn names(app: &App) -> Vec<&str> {
-        app.docs.iter().map(|d| d.file_name.as_str()).collect()
+        app.tabs.iter().map(|t| t.doc().unwrap().file_name.as_str()).collect()
     }
 
     #[test]
@@ -938,30 +1333,54 @@ mod tests {
         app.active = 2; // "c"
         app.close_tab(0, &ctx); // close a tab before the active one
         assert_eq!(names(&app), ["b", "c", "d"]);
-        assert_eq!(app.docs[app.active].file_name, "c", "still showing c");
+        assert_eq!(app.tabs[app.active].doc().unwrap().file_name, "c", "still showing c");
 
         app.close_tab(app.active, &ctx); // close the active tab: its right neighbour
         assert_eq!(names(&app), ["b", "d"]);
-        assert_eq!(app.docs[app.active].file_name, "d");
+        assert_eq!(app.tabs[app.active].doc().unwrap().file_name, "d");
 
         app.close_tab(app.active, &ctx); // close the last tab while active
-        assert_eq!(app.docs[app.active].file_name, "b");
+        assert_eq!(app.tabs[app.active].doc().unwrap().file_name, "b");
 
         app.close_tab(7, &ctx); // out of range: ignored
         app.close_tab(0, &ctx);
-        assert!(app.docs.is_empty());
+        assert!(app.tabs.is_empty());
         app.close_tab(0, &ctx); // nothing open: no panic
+    }
+
+    #[test]
+    fn close_all_tabs_frees_every_document() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_tabs(&["a", "b", "c"]);
+        let ids: Vec<Id> = app.tabs.iter().map(|t| t.id().with("state")).collect();
+        for (tab, &id) in app.tabs.iter_mut().zip(&ids) {
+            let Tab::Doc(doc) = tab else { unreachable!() };
+            let mut state =
+                egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, false);
+            state.set_open(true);
+            state.store(&ctx);
+            doc.ui_state_ids.insert(id);
+        }
+
+        app.close_all_tabs(&ctx);
+        assert!(app.tabs.is_empty());
+        assert_eq!(app.active, 0);
+        assert!(ids.iter().all(|&id| egui::collapsing_header::CollapsingState::load(&ctx, id).is_none()));
+
+        app.close_all_tabs(&ctx); // nothing open: no panic
+        app.add_tab(GDSII::new(), "d".into());
+        assert_eq!((app.tabs.len(), app.active), (1, 0));
     }
 
     #[test]
     fn tab_ids_are_unique_and_never_reused() {
         let ctx = egui::Context::default();
         let mut app = app_with_tabs(&["a", "b"]);
-        let first = app.docs[0].id;
+        let first = app.tabs[0].id();
         app.close_tab(0, &ctx);
         app.add_tab(GDSII::new(), "c".into());
-        assert!(app.docs.iter().all(|d| d.id != first));
-        assert_ne!(app.docs[0].id, app.docs[1].id);
+        assert!(app.tabs.iter().all(|t| t.id() != first));
+        assert_ne!(app.tabs[0].id(), app.tabs[1].id());
     }
 
     #[test]
@@ -971,7 +1390,8 @@ mod tests {
 
         // Simulate widget state both tabs stored while shown.
         let mut ids = vec![];
-        for doc in &mut app.docs {
+        for tab in &mut app.tabs {
+            let Tab::Doc(doc) = tab else { unreachable!() };
             let id = doc.id.with("some layer");
             let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
                 &ctx, id, false,
@@ -1060,6 +1480,182 @@ mod tests {
         assert!(!doc.label_styles.contains_key(&63), "no type-63 labels in sub");
         doc.set_cell("top");
         assert_eq!(texts(&doc), ["VDD", "note", "IN"]);
+    }
+
+    #[test]
+    fn recent_files_newest_first_without_duplicates() {
+        let mut recent = RecentFiles::default();
+        for name in ["a.gds", "b.gds", "c.gds"] {
+            recent.add(Path::new(name)); // don't exist: kept as given
+        }
+        recent.add(Path::new("a.gds")); // reopening moves it to the front
+        assert_eq!(recent.paths(), [PathBuf::from("a.gds"), "c.gds".into(), "b.gds".into()]);
+
+        for i in 0..20 {
+            recent.add(&PathBuf::from(format!("f{i}.gds")));
+        }
+        assert_eq!(recent.paths().len(), RecentFiles::MAX);
+        assert_eq!(recent.paths()[0], PathBuf::from("f19.gds"));
+
+        recent.remove(Path::new("f19.gds"));
+        assert_eq!(recent.paths()[0], PathBuf::from("f18.gds"));
+        recent.clear();
+        assert!(recent.paths().is_empty());
+    }
+
+    #[test]
+    fn recent_files_are_stored_as_absolute_paths() {
+        let mut recent = RecentFiles::default();
+        recent.add(Path::new("testdata/AND2_X1.gds"));
+        recent.add(Path::new("./testdata/../testdata/AND2_X1.gds")); // same file
+        assert_eq!(recent.paths().len(), 1);
+        assert!(recent.paths()[0].is_absolute());
+        assert!(recent.paths()[0].ends_with("gds_viewer/testdata/AND2_X1.gds"));
+    }
+
+    #[test]
+    fn recent_files_survive_save_and_load() {
+        #[derive(Default)]
+        struct MemoryStorage(std::collections::HashMap<String, String>);
+        impl eframe::Storage for MemoryStorage {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.into(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+
+        let mut app = App::new(None, RecentFiles::default());
+        app.recent.add(Path::new("first.gds"));
+        app.recent.add(Path::new("second.gds"));
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+
+        let loaded: RecentFiles = eframe::get_value(&storage, RecentFiles::STORAGE_KEY).unwrap();
+        assert_eq!(loaded, app.recent);
+        // nothing stored yet (first run): empty list, as main() does
+        let empty: RecentFiles =
+            eframe::get_value(&MemoryStorage::default(), RecentFiles::STORAGE_KEY).unwrap_or_default();
+        assert!(empty.paths().is_empty());
+    }
+
+    #[test]
+    fn opening_a_file_adds_it_to_recent() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        assert_eq!(app.tabs.len(), 1, "{:?}", app.error);
+        assert!(app.recent.paths()[0].ends_with("testdata/AND2_X1.gds"));
+
+        // a recent file that no longer exists is dropped when opening it fails
+        app.recent.add(Path::new("gone.gds"));
+        app.open(Path::new("gone.gds"));
+        assert!(app.error.is_some());
+        assert!(!app.recent.paths().iter().any(|p| p.ends_with("gone.gds")));
+    }
+
+    #[test]
+    fn an_open_file_is_not_opened_again() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        app.open(Path::new("testdata/AND2_X2.gds"));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+
+        // same file again, also through a different relative path: no new
+        // tab, its existing tab becomes active
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        app.open(Path::new("./testdata/../testdata/AND2_X1.gds"));
+        assert_eq!(app.tabs.len(), 2, "{:?}", app.error);
+        assert_eq!(app.active, 0);
+        assert!(app.error.is_none());
+
+        // once closed, it can be opened again
+        let ctx = egui::Context::default();
+        app.close_tab(0, &ctx);
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        assert_eq!(app.tabs.len(), 2);
+    }
+
+    #[test]
+    fn opening_several_files_gives_one_tab_each() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.open_all(vec![
+            "testdata/AND2_X1.gds".into(),
+            "testdata/AND2_X2.gds".into(),
+            "testdata/AND2_X1.gds".into(), // picked twice: still one tab
+            "missing-1.gds".into(),
+            "testdata/AND3_X1.gds".into(),
+            "missing-2.gds".into(),
+        ]);
+        let names: Vec<_> = app.tabs.iter().map(|t| t.label().0).collect();
+        assert_eq!(names, ["AND2_X1.gds", "AND2_X2.gds", "AND3_X1.gds"]);
+        assert_eq!(app.active, 2, "the last opened file is shown");
+
+        // both failures are reported together, not just the last one
+        let error = app.error.as_deref().unwrap();
+        assert!(error.contains("missing-1.gds") && error.contains("missing-2.gds"), "{error}");
+    }
+
+    #[test]
+    fn new_tab_shows_start_screen_and_is_filled_by_the_next_open() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        app.new_tab();
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert!(matches!(app.tabs[1], Tab::Start { .. }));
+        assert_eq!(app.tabs[1].label().0, "New Tab");
+
+        // opening several files from the empty tab: the first fills it,
+        // the rest get tabs of their own
+        app.open_all(vec!["testdata/AND2_X2.gds".into(), "testdata/AND3_X1.gds".into()]);
+        let labels: Vec<_> = app.tabs.iter().map(|t| t.label().0).collect();
+        assert_eq!(labels, ["AND2_X1.gds", "AND2_X2.gds", "AND3_X1.gds"]);
+        assert_eq!(app.active, 2);
+
+        // a file already open from an empty tab: switch to it, keep the empty tab
+        app.new_tab();
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        assert_eq!(app.active, 0);
+        assert!(matches!(app.tabs[3], Tab::Start { .. }));
+
+        // empty tabs close like any other
+        let ctx = egui::Context::default();
+        app.close_tab(3, &ctx);
+        assert_eq!(app.tabs.len(), 3);
+        assert!(app.tabs.iter().all(|t| t.doc().is_some()));
+    }
+
+    #[test]
+    fn empty_tab_ids_are_unique_too() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.new_tab();
+        app.new_tab();
+        app.add_tab(GDSII::new(), "a".into()); // fills the active empty tab
+        assert_eq!(app.tabs.len(), 2);
+        assert_ne!(app.tabs[0].id(), app.tabs[1].id());
+    }
+
+    #[test]
+    fn ctrl_tab_cycles_through_tabs_and_wraps() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.cycle_tab(1); // no tabs: nothing happens
+        assert_eq!(app.active, 0);
+
+        let mut app = app_with_tabs(&["a", "b", "c"]);
+        app.active = 0;
+        app.cycle_tab(1);
+        assert_eq!(app.active, 1);
+        app.cycle_tab(1);
+        app.cycle_tab(1); // past the last: back to the first
+        assert_eq!(app.active, 0);
+        app.cycle_tab(-1); // before the first: the last
+        assert_eq!(app.active, 2);
     }
 
     #[test]
