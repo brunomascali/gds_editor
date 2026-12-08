@@ -34,4 +34,4 @@ cargo run --release -p gds_viewer -- gds_viewer/testdata/AND2_X1.gds --lyp gds_v
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The sample layouts in `gds_viewer/testdata` come from the Nangate Open Cell Library and are under [their own license](gds_viewer/testdata/LICENSE).
+MIT, see [LICENSE](LICENSE). The sample layouts in `gds_viewer/testdata` come from the Nangate Open Cell Library and are under [their own license](gds_viewer/testdata/LICENSE). `gds_viewer/testdata/FreePDK45.lyp` comes from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) and is under the [Apache License 2.0](gds_viewer/testdata/FreePDK45.lyp.LICENSE).
