@@ -1,5 +1,6 @@
 pub mod app;
 pub mod camera;
+pub mod lyp;
 pub mod scene;
 
 use std::{path::PathBuf, process::ExitCode};
@@ -10,6 +11,9 @@ use gdsii::gds::GDSIIParser;
 #[command(version, about)]
 struct Args {
     file: Option<PathBuf>,
+    /// KLayout layer properties file (.lyp) with layer names and colors
+    #[arg(long, value_name = "FILE")]
+    lyp: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -51,7 +55,17 @@ fn main() -> ExitCode {
                 .storage
                 .and_then(|s| eframe::get_value(s, app::RecentFiles::STORAGE_KEY))
                 .unwrap_or_default();
-            Ok(Box::new(app::App::new(initial, recent)))
+            let mut app = app::App::new(initial, recent);
+            // --lyp, or else the .lyp loaded last time.
+            let lyp = args.lyp.or_else(|| {
+                cc.storage
+                    .and_then(|s| eframe::get_value::<Option<PathBuf>>(s, app::LYP_STORAGE_KEY))
+                    .flatten()
+            });
+            if let Some(path) = lyp {
+                app.load_layer_properties(&path);
+            }
+            Ok(Box::new(app))
         }),
     );
     if let Err(e) = result {

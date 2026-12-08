@@ -11,6 +11,7 @@ use gdsii::gds::{GDSII, GDSIIParser};
 
 use crate::{
     camera::Camera,
+    lyp::{LayerPalette, LayerProps},
     scene::{LayerKey, Scene, ShapeId, top_cells},
 };
 
@@ -28,7 +29,13 @@ pub struct App {
     /// Last title sent to the window, to only send it when it changes.
     title: String,
     recent: RecentFiles,
+    /// Layer names and colors from a KLayout `.lyp` file, shared by all tabs.
+    palette: Option<Arc<LayerPalette>>,
+    lyp_dialog: FileDialog,
 }
+
+/// Storage key of the last loaded `.lyp` file's path, reloaded on startup.
+pub const LYP_STORAGE_KEY: &str = "layer_properties";
 
 /// One tab: an open document, or an empty tab (Ctrl+T) showing the start
 /// screen. Opening a file while an empty tab is active fills that tab.
@@ -133,8 +140,14 @@ impl App {
                 .initial_directory(start_dir)
                 .add_file_filter_extensions("GDSII", vec!["gds", "gds2", "gdsii", "GDS"])
                 .default_file_filter("GDSII"),
+            lyp_dialog: FileDialog::new()
+                .title("Load layer colors")
+                .initial_directory(std::env::current_dir().unwrap_or_default())
+                .add_file_filter_extensions("KLayout layer properties", vec!["lyp"])
+                .default_file_filter("KLayout layer properties"),
             error: None,
             recent,
+            palette: None,
         };
         if let Some((gds, name)) = initial {
             app.recent.add(Path::new(&name));
@@ -167,6 +180,25 @@ impl App {
         }
     }
 
+    /// Loads a KLayout `.lyp` file and recolors every open tab with it; also
+    /// used for tabs opened later. On error the current colors stay.
+    pub fn load_layer_properties(&mut self, path: &Path) {
+        match LayerPalette::load(&canonical(path)) {
+            Ok(palette) => self.set_palette(Some(Arc::new(palette))),
+            Err(e) => self.report_error(format!("Cannot load layer colors from {}:\n{e}", path.display())),
+        }
+    }
+
+    /// `None`: back to the built-in colors.
+    fn set_palette(&mut self, palette: Option<Arc<LayerPalette>>) {
+        for tab in &mut self.tabs {
+            if let Tab::Doc(doc) = tab {
+                doc.set_palette(palette.clone());
+            }
+        }
+        self.palette = palette;
+    }
+
     /// Opens every file picked in the dialog, each in its own tab.
     fn open_all(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
@@ -192,6 +224,9 @@ impl App {
         let id = self.next_tab_id();
         let mut doc = Document::new(gds, name, id);
         doc.path = canonical(Path::new(&doc.file_name));
+        if self.palette.is_some() {
+            doc.set_palette(self.palette.clone());
+        }
         match self.tabs.get_mut(self.active) {
             Some(tab @ Tab::Start { .. }) => *tab = Tab::Doc(doc),
             _ => {
@@ -287,6 +322,7 @@ impl App {
         // Applied after the menu closure, which borrows self.
         let mut open_recent: Option<PathBuf> = None;
         let mut clear_recent = false;
+        let mut reset_colors = false;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 let new_tab = egui::Button::new("New tab")
@@ -320,6 +356,16 @@ impl App {
                         clear_recent = true;
                     }
                 });
+                ui.separator();
+                if ui.button("Load layer colors (.lyp)…").clicked() {
+                    self.lyp_dialog.pick_file();
+                }
+                let reset = ui
+                    .add_enabled(self.palette.is_some(), egui::Button::new("Reset layer colors"))
+                    .on_hover_text("Back to the built-in colors");
+                if reset.clicked() {
+                    reset_colors = true;
+                }
                 let close = egui::Button::new("Close tab")
                     .shortcut_text(ui.ctx().format_shortcut(&CLOSE_SHORTCUT));
                 if ui.add_enabled(!self.tabs.is_empty(), close).clicked() {
@@ -338,6 +384,9 @@ impl App {
         });
         if clear_recent {
             self.recent.clear();
+        }
+        if reset_colors {
+            self.set_palette(None);
         }
         if let Some(path) = open_recent {
             self.open(&path);
@@ -702,6 +751,8 @@ impl eframe::App for App {
     /// Called by eframe on exit and every few seconds.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, RecentFiles::STORAGE_KEY, &self.recent);
+        let lyp: Option<&PathBuf> = self.palette.as_ref().map(|p| &p.path);
+        eframe::set_value(storage, LYP_STORAGE_KEY, &lyp);
     }
 
     /// Don't restore egui's widget state: tab ids restart at 0 every run, so a
@@ -744,6 +795,10 @@ impl eframe::App for App {
         self.file_dialog.update(&ctx);
         if let Some(paths) = self.file_dialog.take_picked_multiple() {
             self.open_all(paths);
+        }
+        self.lyp_dialog.update(&ctx);
+        if let Some(path) = self.lyp_dialog.take_picked() {
+            self.load_layer_properties(&path);
         }
         self.error_popup(&ctx);
         self.update_title(&ctx);
@@ -791,9 +846,13 @@ pub struct Document {
     labels_visible: Vec<bool>,
     /// Cells no SREF refers to; listed first in the cell selector.
     top_cells: Vec<String>,
+    /// Layer names and colors from a `.lyp` file, if one is loaded.
+    palette: Option<Arc<LayerPalette>>,
 }
 
 pub struct LayerStyle {
+    /// From the `.lyp` file, if it names the layer.
+    pub name: Option<String>,
     pub fill: Color32,
     pub outline: Color32,
     pub visible: bool,
@@ -801,16 +860,41 @@ pub struct LayerStyle {
     pub shapes_visible: Vec<bool>,
 }
 
+/// Opacity of layer fills, so overlapping layers stay visible.
+const FILL_ALPHA: u8 = 80;
+
+fn fill_from(c: Color32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), FILL_ALPHA)
+}
+
 impl LayerStyle {
-    fn default_for(key: LayerKey, shape_count: usize) -> Self {
-        let hue = (key.layer as f32 * 0.618_034 + key.datatype as f32 * 0.1).fract();
-        let c: Color32 = Hsva::new(hue, 0.65, 0.95, 1.0).into();
-        Self {
-            fill: Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 80),
-            outline: c,
+    /// Style from the `.lyp` entry for the layer if there is one, else a
+    /// built-in color spread by layer number.
+    fn new(key: LayerKey, shape_count: usize, props: Option<&LayerProps>) -> Self {
+        let mut style = Self {
+            name: None,
+            fill: Color32::TRANSPARENT,
+            outline: Color32::TRANSPARENT,
             visible: true,
             shapes_visible: vec![true; shape_count],
-        }
+        };
+        style.apply(key, props);
+        style
+    }
+
+    /// Sets name, colors and visibility; per-polygon visibility is kept.
+    fn apply(&mut self, key: LayerKey, props: Option<&LayerProps>) {
+        let hue = (key.layer as f32 * 0.618_034 + key.datatype as f32 * 0.1).fract();
+        let builtin: Color32 = Hsva::new(hue, 0.65, 0.95, 1.0).into();
+        let (frame, fill) = match props {
+            // Either color stands in for the other if the file gives only one.
+            Some(p) => (p.frame.or(p.fill), p.fill.or(p.frame)),
+            None => (None, None),
+        };
+        self.name = props.and_then(|p| p.name.clone());
+        self.outline = frame.unwrap_or(builtin);
+        self.fill = fill_from(fill.unwrap_or(builtin));
+        self.visible = props.is_none_or(|p| p.visible);
     }
 }
 
@@ -857,6 +941,7 @@ impl Document {
             label_styles: BTreeMap::new(),
             labels_visible: vec![],
             top_cells,
+            palette: None,
         };
         app.sync_styles();
         app
@@ -893,7 +978,7 @@ impl Document {
                     s.shapes_visible = vec![true; n];
                     s
                 }
-                None => LayerStyle::default_for(*key, n),
+                None => LayerStyle::new(*key, n, self.layer_props(*key)),
             };
             self.styles.insert(*key, style);
         }
@@ -906,6 +991,28 @@ impl Document {
             self.label_styles.insert(text_type, style);
         }
         self.labels_visible = vec![true; self.scene.labels.len()];
+    }
+
+    /// The `.lyp` entry for `key`, if a palette is loaded and lists it.
+    fn layer_props(&self, key: LayerKey) -> Option<&LayerProps> {
+        self.palette.as_ref()?.layers.get(&key)
+    }
+
+    /// Recolors every layer from `palette` (`None`: built-in colors).
+    fn set_palette(&mut self, palette: Option<Arc<LayerPalette>>) {
+        self.palette = palette;
+        let palette = self.palette.as_deref();
+        for (key, style) in &mut self.styles {
+            style.apply(*key, palette.and_then(|p| p.layers.get(key)));
+        }
+    }
+
+    /// "metal1 (11 / 0)", or "11 / 0" for a layer without a name.
+    fn layer_text(&self, key: LayerKey) -> String {
+        match self.styles.get(&key).and_then(|s| s.name.as_deref()) {
+            Some(name) => format!("{name} ({} / {})", key.layer, key.datatype),
+            None => format!("{} / {}", key.layer, key.datatype),
+        }
     }
 
     fn cell_selector(&mut self, ui: &mut egui::Ui) {
@@ -1077,6 +1184,10 @@ impl Document {
     }
 
     fn layer_list(&mut self, ui: &mut egui::Ui) {
+        if let Some(palette) = &self.palette {
+            ui.weak(format!("Colors: {}", display_name(&palette.path)))
+                .on_hover_text(palette.path.display().to_string());
+        }
         ui.horizontal(|ui| {
             if ui.button("All").clicked() {
                 self.styles.values_mut().for_each(|s| s.visible = true);
@@ -1104,12 +1215,20 @@ impl Document {
             .show_header(ui, |ui| {
                 ui.checkbox(&mut style.visible, "");
                 if ui.color_edit_button_srgba(&mut style.outline).changed() {
-                    let c = style.outline;
-                    style.fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 80);
+                    style.fill = fill_from(style.outline);
                 }
                 let shown = style.shapes_visible.iter().filter(|v| **v).count();
                 let total = style.shapes_visible.len();
-                ui.label(format!("{} / {}", key.layer, key.datatype));
+                let numbers = format!("{} / {}", key.layer, key.datatype);
+                match &style.name {
+                    Some(name) => {
+                        ui.label(name);
+                        ui.weak(numbers);
+                    }
+                    None => {
+                        ui.label(numbers);
+                    }
+                }
                 ui.weak(if shown == total {
                     format!("({total})")
                 } else {
@@ -1176,10 +1295,7 @@ impl Document {
                 [id] => {
                     let n = self.scene.layers[&id.key].outlines[id.index].len();
                     ui.separator();
-                    ui.label(format!(
-                        "selected: layer {} / {} · {n} vertices",
-                        id.key.layer, id.key.datatype
-                    ));
+                    ui.label(format!("selected: layer {} · {n} vertices", self.layer_text(id.key)));
                 }
                 many => {
                     ui.separator();
@@ -1656,6 +1772,59 @@ mod tests {
         assert_eq!(app.active, 0);
         app.cycle_tab(-1); // before the first: the last
         assert_eq!(app.active, 2);
+    }
+
+    fn doc(app: &App, index: usize) -> &Document {
+        app.tabs[index].doc().unwrap()
+    }
+
+    #[test]
+    fn lyp_palette_recolors_open_and_new_tabs() {
+        let mut app = App::new(None, RecentFiles::default());
+        app.open(Path::new("testdata/AND2_X1.gds"));
+        let keys: Vec<LayerKey> = doc(&app, 0).styles.keys().copied().collect();
+        assert!(keys.len() >= 2, "{keys:?}");
+        let (named, other) = (keys[0], keys[1]);
+        let builtin_other = doc(&app, 0).styles[&other].outline;
+
+        let lyp = format!(
+            r#"<layer-properties><properties>
+                 <frame-color>#ff0000</frame-color><fill-color>#00ff00</fill-color>
+                 <visible>false</visible><name>metal9</name>
+                 <source>{}/{}@1</source>
+               </properties></layer-properties>"#,
+            named.layer, named.datatype
+        );
+        app.set_palette(Some(Arc::new(LayerPalette::parse(&lyp).unwrap())));
+
+        let check = |d: &Document| {
+            let s = &d.styles[&named];
+            assert_eq!(s.name.as_deref(), Some("metal9"));
+            assert_eq!(s.outline, Color32::from_rgb(255, 0, 0));
+            assert_eq!(s.fill, fill_from(Color32::from_rgb(0, 255, 0)));
+            assert!(!s.visible);
+            // layers the file doesn't list keep the built-in colors
+            assert_eq!(d.styles[&other].outline, builtin_other);
+            assert_eq!(d.styles[&other].name, None);
+        };
+        check(doc(&app, 0));
+        assert!(doc(&app, 0).layer_text(named).starts_with("metal9 ("));
+
+        app.open(Path::new("testdata/AND2_X2.gds")); // opened after loading
+        check(doc(&app, 1));
+
+        // a bad file reports an error and keeps the loaded colors
+        app.load_layer_properties(Path::new("missing.lyp"));
+        assert!(app.error.as_deref().unwrap().contains("missing.lyp"));
+        check(doc(&app, 0));
+
+        app.set_palette(None);
+        for i in 0..2 {
+            let s = &doc(&app, i).styles[&named];
+            assert_eq!(s.name, None);
+            assert!(s.visible);
+            assert_ne!(s.outline, Color32::from_rgb(255, 0, 0));
+        }
     }
 
     #[test]

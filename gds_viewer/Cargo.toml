@@ -12,3 +12,4 @@ eframe = { version = "0.38", features = ["persistence"] }
 egui = "0.38.0"
 egui-file-dialog = "0.17"
 serde = { version = "1.0.229", features = ["derive"] }
+roxmltree = "0.21.2"
