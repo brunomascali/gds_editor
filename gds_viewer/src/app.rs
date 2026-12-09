@@ -17,7 +17,7 @@ use std::{
 
 use egui_file_dialog::FileDialog;
 
-use gdsii::gds::{GDSII, GDSIIParser};
+use gdsii::{gds::GDSII, parser::GDSIIParser};
 
 use crate::lyp::LayerPalette;
 

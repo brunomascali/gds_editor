@@ -3,6 +3,7 @@ pub mod datatype;
 pub mod element;
 pub mod gds;
 pub mod library;
+pub mod parser;
 pub mod path_type;
 pub mod record;
 

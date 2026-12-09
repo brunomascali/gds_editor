@@ -5,7 +5,7 @@ pub mod scene;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use gdsii::gds::GDSIIParser;
+use gdsii::parser::GDSIIParser;
 
 #[derive(clap::Parser)]
 #[command(version, about)]

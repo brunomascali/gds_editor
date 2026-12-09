@@ -100,7 +100,7 @@ pub struct ShapeId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gdsii::{element::GDSIIElement, gds::GDSIIParser};
+    use gdsii::{element::GDSIIElement, parser::GDSIIParser};
 
     #[test]
     fn inv_gds_flattens() {
