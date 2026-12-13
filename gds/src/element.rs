@@ -1,110 +1,50 @@
-use crate::path_type::PathType;
+use crate::{path_type::PathType, point::Point};
 
-#[derive(Debug, Clone)]
-pub struct GDSIIBoundary {
+#[derive(Debug, Default, Clone)]
+pub struct Boundary {
     pub layer: i16,
     pub datatype: i16,
-    pub coordinates: Vec<(i32, i32)>,
+    pub coordinates: Vec<Point>,
 }
 
-impl GDSIIBoundary {
-    pub fn new() -> Self {
-        Self {
-            layer: 0,
-            datatype: 0,
-            coordinates: vec![],
-        }
-    }
-
-    pub fn set_layer(&mut self, layer: i16) {
-        self.layer = layer;
-    }
-
-    pub fn set_datatype(&mut self, datatype: i16) {
-        self.datatype = datatype;
-    }
-
-    pub fn set_coordinates(&mut self, coords: Vec<(i32, i32)>) {
-        self.coordinates = coords;
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct GDSIISRef {
+#[derive(Debug, Default, Clone)]
+pub struct SRef {
     pub cell: String,
-    pub position: (i32, i32),
+    pub position: Point,
 }
 
-impl GDSIISRef {
-    pub fn new() -> Self {
-        Self {
-            cell: String::new(),
-            position: (0, 0),
-        }
-    }
-
-    pub fn set_cell(&mut self, cell: String) {
-        self.cell = cell;
-    }
-
-    pub fn set_position(&mut self, position: (i32, i32)) {
-        self.position = position;
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct GDSIIPath {
+#[derive(Debug, Default, Clone)]
+pub struct Path {
     pub layer: i16,
     pub datatype: i16,
     pub path_type: PathType,
     pub width: i32,
-    pub coordinates: Vec<(i32, i32)>,
-}
-
-impl GDSIIPath {
-    pub fn new() -> Self {
-        Self {
-            layer: 0,
-            datatype: 0,
-            path_type: PathType::Flush,
-            width: 0,
-            coordinates: vec![],
-        }
-    }
-
-    pub fn set_layer(&mut self, layer: i16) {
-        self.layer = layer;
-    }
-
-    pub fn set_datatype(&mut self, datatype: i16) {
-        self.datatype = datatype;
-    }
-
-    pub fn set_path_type(&mut self, path_type: PathType) {
-        self.path_type = path_type;
-    }
-
-    pub fn set_width(&mut self, width: i32) {
-        self.width = width;
-    }
-
-    pub fn set_coordinates(&mut self, coordinates: Vec<(i32, i32)>) {
-        self.coordinates = coordinates;
-    }
+    pub coordinates: Vec<Point>,
 }
 
 #[derive(Debug, Clone)]
-pub struct GDSIIText {
+pub struct Text {
     pub text: String,
-    pub position: (i32, i32),
+    pub position: Point,
     pub text_type: i16,
     pub magnification: f64,
 }
 
+impl Default for Text {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            position: Point::default(),
+            text_type: 0,
+            magnification: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
-pub enum GDSIIElement {
-    Boundary(GDSIIBoundary),
-    Path(GDSIIPath),
-    SRef(GDSIISRef),
-    Text(GDSIIText),
+pub enum Element {
+    Boundary(Boundary),
+    Path(Path),
+    SRef(SRef),
+    Text(Text),
 }

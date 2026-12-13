@@ -1,10 +1,10 @@
 use chrono::NaiveDateTime;
 
-use crate::path_type::PathType;
+use crate::{path_type::PathType, point::Point};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy)]
-pub enum RecordKind {
+pub(crate) enum RecordKind {
     HEADER = 0x00,
     BGNLIB = 0x01,
     LIBNAME = 0x02,
@@ -75,26 +75,59 @@ impl TryFrom<u8> for RecordKind {
     }
 }
 
+#[repr(u8)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DataTypeKind {
+    NODATA = 0x00,
+    BITARRAY = 0x01,
+    INT2 = 0x02,
+    INT4 = 0x03,
+    REAL8 = 0x05,
+    ASCIISTRING = 0x06,
+}
+
+impl TryFrom<u8> for DataTypeKind {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x00 => Ok(DataTypeKind::NODATA),
+            0x01 => Ok(DataTypeKind::BITARRAY),
+            0x02 => Ok(DataTypeKind::INT2),
+            0x03 => Ok(DataTypeKind::INT4),
+            0x05 => Ok(DataTypeKind::REAL8),
+            0x06 => Ok(DataTypeKind::ASCIISTRING),
+            _ => Err(format!("Invalid Datatype byte: {}", value)),
+        }
+    }
+}
+
 #[derive(Debug)]
-pub enum Record {
+pub(crate) enum Record {
     HEADER(i16),
     BGNLIB(NaiveDateTime, NaiveDateTime),
     LIBNAME(String),
     UNITS(f64, f64),
+    ENDLIB,
     BGNSTR(NaiveDateTime, NaiveDateTime),
     STRNAME(String),
-    BOUNDARY,
-    LAYERNUMBER(i16),
-    DATATYPE(i16),
-    XY(Vec<(i32, i32)>),
-    ENDEL,
     ENDSTR,
-    SREF,
-    SNAME(String),
+    BOUNDARY,
     PATH,
-    PATHTYPE(PathType),
+    SREF,
+    TEXT,
+    LAYER(i16),
+    DATATYPE(i16),
     WIDTH(i32),
-    PROPATTR(i16),
-    PROPVALUE(String),
-    ENDLIB,
+    XY(Vec<Point>),
+    ENDEL,
+    SNAME(String),
+    TEXTTYPE(i16),
+    PRESENTATION(#[allow(dead_code)] u16),
+    STRING(String),
+    STRANS(#[allow(dead_code)] u16),
+    MAG(f64),
+    PATHTYPE(PathType),
+    PROPATTR(#[allow(dead_code)] i16),
+    PROPVALUE(#[allow(dead_code)] String),
 }
