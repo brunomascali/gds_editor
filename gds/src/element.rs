@@ -1,19 +1,19 @@
 use crate::{path_type::PathType, point::Point};
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Boundary {
     pub layer: i16,
     pub datatype: i16,
     pub coordinates: Vec<Point>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct SRef {
     pub cell: String,
     pub position: Point,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Path {
     pub layer: i16,
     pub datatype: i16,
@@ -22,7 +22,7 @@ pub struct Path {
     pub coordinates: Vec<Point>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Text {
     pub text: String,
     pub position: Point,
@@ -41,7 +41,7 @@ impl Default for Text {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Element {
     Boundary(Boundary),
     Path(Path),

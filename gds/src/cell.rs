@@ -1,6 +1,6 @@
 use crate::element::Element;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Cell {
     pub name: String,
     pub elements: Vec<Element>,

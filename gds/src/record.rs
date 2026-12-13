@@ -102,7 +102,7 @@ impl TryFrom<u8> for DataTypeKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum Record {
     HEADER(i16),
     BGNLIB(NaiveDateTime, NaiveDateTime),

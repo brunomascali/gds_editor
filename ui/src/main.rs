@@ -3,6 +3,8 @@ mod cell;
 mod colors;
 mod viewport;
 
+use std::fs::File;
+
 use gds::read_file;
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, QuitMode, Render, Styled,
@@ -25,10 +27,7 @@ impl Render for Root {
 }
 
 fn main() {
-    let gds = read_file("testdata/AND2_X1.gds").unwrap();
-    println!("{:?}", gds);
-    let extents = gds.cell_extents("AND2_X1");
-    println!("{:?}", extents);
+    let lib = read_file("testdata/AND2_X1.gds").unwrap();
 
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -40,7 +39,7 @@ fn main() {
                     ..Default::default()
                 },
                 |_, cx| {
-                    let library = cx.new(|_| gds);
+                    let library = cx.new(|_| lib);
                     let cell_view = cx.new(|cx| CellView::new(library, cx));
                     cx.new(|_| Root { cell_view })
                 },

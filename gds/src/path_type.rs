@@ -16,3 +16,13 @@ impl From<i16> for PathType {
         }
     }
 }
+
+impl From<PathType> for i16 {
+    fn from(value: PathType) -> Self {
+        match value {
+            PathType::Flush => 0,
+            PathType::Round => 1,
+            PathType::HalfSquare => 2,
+        }
+    }
+}

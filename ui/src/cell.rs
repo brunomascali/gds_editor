@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashSet},
+    fs::File,
     rc::Rc,
 };
 
@@ -130,6 +131,11 @@ impl Render for CellView {
                     "f" => {
                         this.viewport.set(None);
                         cx.notify();
+                    }
+                    "s" if event.keystroke.modifiers.control => {
+                        let mut f = File::create("testdata/TEST.gds").unwrap();
+                        gds::write(&this.library.read(cx), &mut f).unwrap();
+                        println!("saving...");
                     }
                     "z" if event.keystroke.modifiers.control => {
                         let Some(action) = this.actions.pop() else {

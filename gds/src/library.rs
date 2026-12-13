@@ -2,7 +2,7 @@ use std::cmp::{max, min};
 
 use crate::{Element, Point, cell::Cell};
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Library {
     pub version: i16,
     pub name: String,
@@ -11,7 +11,7 @@ pub struct Library {
     pub cells: Vec<Cell>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rect {
     pub min: Point,
     pub max: Point,
