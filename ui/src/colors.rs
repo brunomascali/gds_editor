@@ -1,6 +1,7 @@
 use gpui_kit::{Rgba, rgba};
 
 pub const BACKGROUND: u32 = 0x1f1f1f;
+pub const SELECTION: u32 = 0xffffff;
 
 pub const LAYER_COLORS: [u32; 12] = [
     0x3b82f6, // blue

@@ -1,17 +1,22 @@
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+};
 
-use gds::Library;
+use gds::{Boundary, Library};
 use gpui_kit::{
     ClickEvent, Context, Entity, InteractiveElement, ParentElement, PathBuilder, Render,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement, px, rgb,
 };
 
 use crate::{colors, viewport::Viewport};
 
 pub struct CellView {
     library: Entity<Library>,
-    cell_id: u64,
+    _cell_id: u64,
     viewport: Rc<Cell<Option<Viewport>>>,
+    selected: HashSet<usize>,
 }
 
 impl CellView {
@@ -19,8 +24,9 @@ impl CellView {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             library,
-            cell_id: 0,
+            _cell_id: 0,
             viewport: Rc::new(Cell::new(None)),
+            selected: HashSet::new(),
         }
     }
 }
@@ -35,6 +41,7 @@ impl Render for CellView {
         let extents = library.cell_extents("AND2_X1");
         let elements = library.cell("AND2_X1").unwrap().elements.clone();
         let viewport = self.viewport.clone();
+        let selected = self.selected.clone();
 
         div()
             .id("cell-view")
@@ -45,23 +52,37 @@ impl Render for CellView {
                 };
                 let position = viewport.screen_to_cell(event.position());
 
-                let clicked_polygon = this
+                let mut clicked: Vec<(usize, &Boundary)> = this
                     .library
                     .read(cx)
                     .cell("AND2_X1")
                     .unwrap()
                     .elements
                     .iter()
-                    .filter_map(|el| match el {
+                    .enumerate()
+                    .filter_map(|(i, el)| match el {
                         gds::Element::Boundary(boundary) if boundary.contains(position) => {
-                            Some(boundary)
+                            Some((i, boundary))
                         }
                         _ => None,
                     })
-                    .min_by_key(|boundary| boundary.area());
+                    .collect();
+                clicked.sort_by_key(|(_, b)| b.area());
 
-                println!("clicked on {:?} polygon", clicked_polygon);
-
+                if event.modifiers().shift {
+                    if let Some((i, _)) = clicked.first() {
+                        if this.selected.contains(i) {
+                            this.selected.remove(i);
+                        } else {
+                            this.selected.insert(*i);
+                        }
+                    }
+                } else {
+                    this.selected.clear();
+                    if let Some((i, _)) = clicked.first() {
+                        this.selected.insert(*i);
+                    }
+                }
                 cx.notify();
             }))
             .child(
@@ -75,19 +96,33 @@ impl Render for CellView {
                         viewport.set(Some(vp));
 
                         let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
-                        for element in &elements {
+                        let mut highlight = PathBuilder::stroke(px(2.));
+                        for (i, element) in elements.iter().enumerate() {
                             if let gds::Element::Boundary(boundary) = element {
-                                let mut points =
-                                    boundary.coordinates.iter().map(|&p| vp.cell_to_screen(p));
-                                if let Some(first) = points.next() {
-                                    let path = layers
-                                        .entry(boundary.layer)
-                                        .or_insert_with(PathBuilder::fill);
-                                    path.move_to(first);
-                                    for p in points {
-                                        path.line_to(p);
+                                let points: Vec<_> = boundary
+                                    .coordinates
+                                    .iter()
+                                    .map(|&p| vp.cell_to_screen(p))
+                                    .collect();
+                                let Some((&first, rest)) = points.split_first() else {
+                                    continue;
+                                };
+
+                                let path = layers
+                                    .entry(boundary.layer)
+                                    .or_insert_with(PathBuilder::fill);
+                                path.move_to(first);
+                                for &p in rest {
+                                    path.line_to(p);
+                                }
+                                path.close();
+
+                                if selected.contains(&i) {
+                                    highlight.move_to(first);
+                                    for &p in rest {
+                                        highlight.line_to(p);
                                     }
-                                    path.close();
+                                    highlight.close();
                                 }
                             }
                         }
@@ -96,6 +131,12 @@ impl Render for CellView {
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, colors::layer_color(layer));
                             }
+                        }
+
+                        if !selected.is_empty()
+                            && let Ok(path) = highlight.build()
+                        {
+                            window.paint_path(path, rgb(colors::SELECTION));
                         }
                     },
                 )
