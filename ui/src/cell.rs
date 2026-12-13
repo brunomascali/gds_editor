@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
 };
 
-use gds::{Boundary, Library};
+use gds::{Boundary, Library, Rect};
 use gpui_kit::{
     ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, ParentElement,
     PathBuilder, Render, StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement, px,
@@ -20,11 +20,13 @@ pub struct CellView {
     selected: HashSet<usize>,
     focus_handle: FocusHandle,
     actions: Vec<Action>,
+    extents: Rect,
 }
 
 impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let extents = library.read(cx).cell_extents("AND2_X1");
         Self {
             library,
             _cell_id: 0,
@@ -32,6 +34,7 @@ impl CellView {
             selected: HashSet::new(),
             focus_handle: cx.focus_handle(),
             actions: vec![],
+            extents,
         }
     }
 }
@@ -43,7 +46,7 @@ impl Render for CellView {
         cx: &mut gpui_kit::prelude::Context<Self>,
     ) -> impl IntoElement {
         let library = self.library.read(cx);
-        let extents = library.cell_extents("AND2_X1");
+        let extents = self.extents.clone();
         let elements = library.cell("AND2_X1").unwrap().elements.clone();
         let viewport = self.viewport.clone();
         let selected = self.selected.clone();
@@ -145,6 +148,7 @@ impl Render for CellView {
                             viewport.set(None);
                             return;
                         };
+                        println!("{bounds:?} {vp:?}");
                         viewport.set(Some(vp));
 
                         let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
