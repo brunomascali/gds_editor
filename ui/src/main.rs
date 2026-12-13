@@ -3,8 +3,6 @@ mod cell;
 mod colors;
 mod viewport;
 
-use std::fs::File;
-
 use gds::read_file;
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, QuitMode, Render, Styled,

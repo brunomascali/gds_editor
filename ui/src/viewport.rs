@@ -4,8 +4,8 @@ use gpui_kit::{Bounds, Pixels, point, px};
 #[derive(Debug, Clone, Copy)]
 pub struct Viewport {
     pub scale: f32,
-    off_x: f32,
-    off_y: f32,
+    pub off_x: f32,
+    pub off_y: f32,
     min_x: i32,
     max_y: i32,
 }

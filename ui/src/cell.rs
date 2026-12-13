@@ -1,18 +1,20 @@
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashSet},
-    fs::File,
+    path::Path,
     rc::Rc,
 };
 
 use gds::{Boundary, Library, Rect};
 use gpui_kit::{
-    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, ParentElement,
-    PathBuilder, Render, ScrollEvent, StatefulInteractiveElement, Styled, canvas, div,
-    prelude::IntoElement, px, rgb,
+    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
 };
 
 use crate::{action::Action, colors, viewport::Viewport};
+
+const PAN_THRESHOLD: f32 = 3.0;
 
 pub struct CellView {
     library: Entity<Library>,
@@ -22,6 +24,10 @@ pub struct CellView {
     focus_handle: FocusHandle,
     actions: Vec<Action>,
     extents: Rect,
+
+    start_mouse: Option<Point<Pixels>>,
+    press_position: Option<Point<Pixels>>,
+    panning: bool,
 }
 
 impl CellView {
@@ -36,6 +42,9 @@ impl CellView {
             focus_handle: cx.focus_handle(),
             actions: vec![],
             extents,
+            start_mouse: None,
+            press_position: None,
+            panning: false,
         }
     }
 }
@@ -56,106 +65,32 @@ impl Render for CellView {
             .id("cell-view")
             .track_focus(&self.focus_handle)
             .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
+                    this.press_position = Some(event.position);
+                    this.start_mouse = None;
+                    this.panning = false;
+                }),
+            )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
-                let Some(viewport) = this.viewport.get() else {
+                if std::mem::take(&mut this.panning) {
                     return;
-                };
-                let position = viewport.screen_to_cell(event.position());
-
-                let mut clicked: Vec<(usize, &Boundary)> = this
-                    .library
-                    .read(cx)
-                    .cell("AND2_X1")
-                    .unwrap()
-                    .elements
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, el)| match el {
-                        gds::Element::Boundary(boundary) if boundary.contains(position) => {
-                            Some((i, boundary))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                clicked.sort_by_key(|(_, b)| b.area());
-
-                if event.modifiers().shift {
-                    if let Some((i, _)) = clicked.first() {
-                        if this.selected.contains(i) {
-                            this.selected.remove(i);
-                        } else {
-                            this.selected.insert(*i);
-                        }
-                    }
-                } else {
-                    this.selected.clear();
-                    if let Some((i, _)) = clicked.first() {
-                        this.selected.insert(*i);
-                    }
                 }
-                cx.notify();
+                this.handle_click(cx, event, window)
             }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                let Some(mut vp) = this.viewport.get() else {
-                    return;
-                };
-                let dy = event.delta.pixel_delta(px(20.)).y.as_f32();
-                vp.zoom_at(event.position, (dy * 0.002).exp());
-                this.viewport.set(Some(vp));
-                cx.notify();
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if event.dragging() {
+                    this.move_around(cx, event);
+                }
             }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
-                    "delete" => {
-                        let mut indices: Vec<usize> = this.selected.drain().collect();
-                        indices.sort_unstable_by(|a, b| b.cmp(a));
-
-                        this.library.update(cx, |library, cx| {
-                            let Some(cell) = library.cell_mut("AND2_X1") else {
-                                return;
-                            };
-
-                            if indices.len() == 1 {
-                                let index = *indices.first().unwrap();
-                                let element = cell.remove_element(index);
-                                this.actions.push(Action::DeleteElement { index, element });
-                            } else if indices.len() > 1 {
-                                let elements = cell.remove_elements(indices.clone());
-                                this.actions
-                                    .push(Action::DeleteElements { indices, elements });
-                            }
-                            cx.notify();
-                        });
-                    }
-                    "f" => {
-                        this.viewport.set(None);
-                        cx.notify();
-                    }
-                    "s" if event.keystroke.modifiers.control => {
-                        let mut f = File::create("testdata/TEST.gds").unwrap();
-                        gds::write(&this.library.read(cx), &mut f).unwrap();
-                        println!("saving...");
-                    }
-                    "z" if event.keystroke.modifiers.control => {
-                        let Some(action) = this.actions.pop() else {
-                            return;
-                        };
-                        this.selected.clear();
-
-                        this.library.update(cx, |library, cx| {
-                            let cell = library.cell_mut("AND2_X1").unwrap();
-                            match action {
-                                Action::DeleteElement { index, element } => {
-                                    cell.add_element(index, element);
-                                }
-                                Action::DeleteElements { indices, elements } => {
-                                    cell.add_elements(indices, elements);
-                                }
-                            };
-                            cx.notify();
-                        });
-                    }
+                    "delete" => this.delete_polygon(cx),
+                    "f" => this.fit_to_screen(cx),
+                    "s" if event.keystroke.modifiers.control => this.save(cx),
+                    "z" if event.keystroke.modifiers.control => this.undo(cx),
                     c => println!("key: {}", c),
                 }
             }))
@@ -221,5 +156,147 @@ impl Render for CellView {
                 )
                 .size_full(),
             )
+    }
+}
+
+impl CellView {
+    pub fn delete_polygon(&mut self, cx: &mut Context<Self>) {
+        let mut indices: Vec<usize> = self.selected.drain().collect();
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+
+        self.library.update(cx, |library, cx| {
+            let Some(cell) = library.cell_mut("AND2_X1") else {
+                return;
+            };
+
+            if indices.len() == 1 {
+                let index = *indices.first().unwrap();
+                let element = cell.remove_element(index);
+                self.actions.push(Action::DeleteElement { index, element });
+            } else if indices.len() > 1 {
+                let elements = cell.remove_elements(indices.clone());
+                self.actions
+                    .push(Action::DeleteElements { indices, elements });
+            }
+            cx.notify();
+        });
+    }
+
+    pub fn move_around(&mut self, cx: &mut Context<Self>, event: &MouseMoveEvent) {
+        let Some(mut vp) = self.viewport.get() else {
+            return;
+        };
+
+        if !self.panning {
+            let Some(press) = self.press_position else {
+                return;
+            };
+            let moved = event.position - press;
+            if moved.x.as_f32().hypot(moved.y.as_f32()) < PAN_THRESHOLD {
+                return;
+            }
+            self.panning = true;
+            self.start_mouse = Some(press);
+        }
+
+        let last = self
+            .start_mouse
+            .replace(event.position)
+            .unwrap_or(event.position);
+
+        vp.off_x += (event.position.x - last.x).as_f32();
+        vp.off_y += (event.position.y - last.y).as_f32();
+        self.viewport.set(Some(vp));
+        cx.notify();
+    }
+
+    pub fn save(&self, cx: &mut Context<Self>) {
+        let library = self.library.clone().read(cx);
+        let path = Path::new("./AND2_X1.gds");
+        match gds::write_file(path, library) {
+            Ok(_) => println!("Saving {}", path.display()),
+            Err(_) => println!("Error saving"),
+        }
+    }
+
+    pub fn fit_to_screen(&self, cx: &mut Context<Self>) {
+        self.viewport.set(None);
+        cx.notify();
+    }
+
+    pub fn zoom(&mut self, cx: &mut Context<Self>, event: &ScrollEvent) {
+        let Some(mut vp) = self.viewport.get() else {
+            return;
+        };
+        let dy = event.delta.pixel_delta(px(20.)).y.as_f32();
+        vp.zoom_at(event.position, (dy * 0.002).exp());
+        self.viewport.set(Some(vp));
+        cx.notify();
+    }
+
+    pub fn handle_click(
+        &mut self,
+        cx: &mut Context<Self>,
+        event: &ClickEvent,
+        window: &mut Window,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let Some(viewport) = self.viewport.get() else {
+            return;
+        };
+        let position = viewport.screen_to_cell(event.position());
+
+        let mut clicked: Vec<(usize, &Boundary)> = self
+            .library
+            .read(cx)
+            .cell("AND2_X1")
+            .unwrap()
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, el)| match el {
+                gds::Element::Boundary(boundary) if boundary.contains(position) => {
+                    Some((i, boundary))
+                }
+                _ => None,
+            })
+            .collect();
+        clicked.sort_by_key(|(_, b)| b.area());
+
+        if event.modifiers().shift {
+            if let Some((i, _)) = clicked.first() {
+                if self.selected.contains(i) {
+                    self.selected.remove(i);
+                } else {
+                    self.selected.insert(*i);
+                }
+            }
+        } else {
+            self.selected.clear();
+            if let Some((i, _)) = clicked.first() {
+                self.selected.insert(*i);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(action) = self.actions.pop() else {
+            return;
+        };
+        self.selected.clear();
+
+        self.library.update(cx, |library, cx| {
+            let cell = library.cell_mut("AND2_X1").unwrap();
+            match action {
+                Action::DeleteElement { index, element } => {
+                    cell.add_element(index, element);
+                }
+                Action::DeleteElements { indices, elements } => {
+                    cell.add_elements(indices, elements);
+                }
+            };
+            cx.notify();
+        });
     }
 }
