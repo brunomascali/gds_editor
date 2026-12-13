@@ -1,7 +1,11 @@
 mod action;
 mod cell;
 mod colors;
+mod grid;
+mod toolbar;
 mod viewport;
+
+use std::path::PathBuf;
 
 use gds::read_file;
 use gpui_kit::{
@@ -25,7 +29,8 @@ impl Render for Root {
 }
 
 fn main() {
-    let lib = read_file("testdata/AND2_X1.gds").unwrap();
+    let path = PathBuf::from("testdata/AND2_X1.gds");
+    let lib = read_file(&path).unwrap();
 
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -38,7 +43,11 @@ fn main() {
                 },
                 |_, cx| {
                     let library = cx.new(|_| lib);
-                    let cell_view = cx.new(|cx| CellView::new(library, cx));
+                    let cell_view = cx.new(|cx| {
+                        let mut cell_view = CellView::new(library, cx);
+                        cell_view.set_path(path);
+                        cell_view
+                    });
                     cx.new(|_| Root { cell_view })
                 },
             )

@@ -2,6 +2,7 @@ use gpui_kit::{Rgba, rgba};
 
 pub const BACKGROUND: u32 = 0x1f1f1f;
 pub const SELECTION: u32 = 0xffffff;
+pub const GRID: u32 = 0x3a3a3a;
 
 pub const LAYER_COLORS: [u32; 12] = [
     0x3b82f6, // blue
@@ -18,7 +19,7 @@ pub const LAYER_COLORS: [u32; 12] = [
     0xf43f5e, // rose
 ];
 
-const LAYER_ALPHA: u32 = 0x99;
+const LAYER_ALPHA: u32 = 0x66;
 
 pub fn layer_color(layer: i16) -> Rgba {
     let index = layer.rem_euclid(LAYER_COLORS.len() as i16) as usize;

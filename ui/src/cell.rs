@@ -1,7 +1,7 @@
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -12,7 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
 };
 
-use crate::{action::Action, colors, viewport::Viewport};
+use crate::{action::Action, colors, grid, viewport::Viewport};
 
 const PAN_THRESHOLD: f32 = 3.0;
 
@@ -28,6 +28,8 @@ pub struct CellView {
     start_mouse: Option<Point<Pixels>>,
     press_position: Option<Point<Pixels>>,
     panning: bool,
+
+    path: Option<PathBuf>,
 }
 
 impl CellView {
@@ -45,121 +47,14 @@ impl CellView {
             start_mouse: None,
             press_position: None,
             panning: false,
+            path: None,
         }
     }
-}
 
-impl Render for CellView {
-    fn render(
-        &mut self,
-        _window: &mut gpui_kit::Window,
-        cx: &mut gpui_kit::prelude::Context<Self>,
-    ) -> impl IntoElement {
-        let library = self.library.read(cx);
-        let extents = self.extents.clone();
-        let elements = library.cell("AND2_X1").unwrap().elements.clone();
-        let viewport = self.viewport.clone();
-        let selected = self.selected.clone();
-
-        div()
-            .id("cell-view")
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
-                    this.press_position = Some(event.position);
-                    this.start_mouse = None;
-                    this.panning = false;
-                }),
-            )
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                if std::mem::take(&mut this.panning) {
-                    return;
-                }
-                this.handle_click(cx, event, window)
-            }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if event.dragging() {
-                    this.move_around(cx, event);
-                }
-            }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                match event.keystroke.key.as_str() {
-                    "delete" => this.delete_polygon(cx),
-                    "f" => this.fit_to_screen(cx),
-                    "s" if event.keystroke.modifiers.control => this.save(cx),
-                    "z" if event.keystroke.modifiers.control => this.undo(cx),
-                    c => println!("key: {}", c),
-                }
-            }))
-            .child(
-                canvas(
-                    |bounds, _, _| bounds,
-                    move |_, bounds, window, _| {
-                        let vp = match viewport.get() {
-                            Some(vp) => vp,
-                            None => {
-                                let Some(vp) = Viewport::fit(bounds, &extents, 0.9) else {
-                                    return;
-                                };
-                                viewport.set(Some(vp));
-                                vp
-                            }
-                        };
-
-                        let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
-                        let mut highlight = PathBuilder::stroke(px(2.));
-                        for (i, element) in elements.iter().enumerate() {
-                            if let gds::Element::Boundary(boundary) = element {
-                                let points: Vec<_> = boundary
-                                    .coordinates
-                                    .iter()
-                                    .map(|&p| vp.cell_to_screen(p))
-                                    .collect();
-                                let Some((&first, rest)) = points.split_first() else {
-                                    continue;
-                                };
-
-                                let path = layers
-                                    .entry(boundary.layer)
-                                    .or_insert_with(PathBuilder::fill);
-                                path.move_to(first);
-                                for &p in rest {
-                                    path.line_to(p);
-                                }
-                                path.close();
-
-                                if selected.contains(&i) {
-                                    highlight.move_to(first);
-                                    for &p in rest {
-                                        highlight.line_to(p);
-                                    }
-                                    highlight.close();
-                                }
-                            }
-                        }
-
-                        for (layer, path) in layers {
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, colors::layer_color(layer));
-                            }
-                        }
-
-                        if !selected.is_empty()
-                            && let Ok(path) = highlight.build()
-                        {
-                            window.paint_path(path, rgb(colors::SELECTION));
-                        }
-                    },
-                )
-                .size_full(),
-            )
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.path = Some(path);
     }
-}
 
-impl CellView {
     pub fn delete_polygon(&mut self, cx: &mut Context<Self>) {
         let mut indices: Vec<usize> = self.selected.drain().collect();
         indices.sort_unstable_by(|a, b| b.cmp(a));
@@ -214,7 +109,10 @@ impl CellView {
         let library = self.library.clone().read(cx);
         let path = Path::new("./AND2_X1.gds");
         match gds::write_file(path, library) {
-            Ok(_) => println!("Saving {}", path.display()),
+            Ok(_) => println!(
+                "Saving {}",
+                path.canonicalize().unwrap().into_string().unwrap(),
+            ),
             Err(_) => println!("Error saving"),
         }
     }
@@ -298,5 +196,117 @@ impl CellView {
             };
             cx.notify();
         });
+    }
+}
+
+impl Render for CellView {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::prelude::Context<Self>,
+    ) -> impl IntoElement {
+        let library = self.library.read(cx);
+        let extents = self.extents.clone();
+        let elements = library.cell("AND2_X1").unwrap().elements.clone();
+        let viewport = self.viewport.clone();
+        let selected = self.selected.clone();
+
+        div()
+            .id("cell-view")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
+                    this.press_position = Some(event.position);
+                    this.start_mouse = None;
+                    this.panning = false;
+                }),
+            )
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                if std::mem::take(&mut this.panning) {
+                    return;
+                }
+                this.handle_click(cx, event, window)
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if event.dragging() {
+                    this.move_around(cx, event);
+                }
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                match event.keystroke.key.as_str() {
+                    "delete" => this.delete_polygon(cx),
+                    "f" => this.fit_to_screen(cx),
+                    "s" if event.keystroke.modifiers.control => this.save(cx),
+                    "z" if event.keystroke.modifiers.control => this.undo(cx),
+                    c => println!("key: {}", c),
+                }
+            }))
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, bounds, window, _| {
+                        let vp = match viewport.get() {
+                            Some(vp) => vp,
+                            None => {
+                                let Some(vp) = Viewport::fit(bounds, &extents, 0.9) else {
+                                    return;
+                                };
+                                viewport.set(Some(vp));
+                                vp
+                            }
+                        };
+
+                        grid::paint(window, bounds, &vp);
+
+                        let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
+                        let mut highlight = PathBuilder::stroke(px(2.));
+                        for (i, element) in elements.iter().enumerate() {
+                            if let gds::Element::Boundary(boundary) = element {
+                                let points: Vec<_> = boundary
+                                    .coordinates
+                                    .iter()
+                                    .map(|&p| vp.cell_to_screen(p))
+                                    .collect();
+                                let Some((&first, rest)) = points.split_first() else {
+                                    continue;
+                                };
+
+                                let path = layers
+                                    .entry(boundary.layer)
+                                    .or_insert_with(PathBuilder::fill);
+                                path.move_to(first);
+                                for &p in rest {
+                                    path.line_to(p);
+                                }
+                                path.close();
+
+                                if selected.contains(&i) {
+                                    highlight.move_to(first);
+                                    for &p in rest {
+                                        highlight.line_to(p);
+                                    }
+                                    highlight.close();
+                                }
+                            }
+                        }
+
+                        for (layer, path) in layers {
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, colors::layer_color(layer));
+                            }
+                        }
+
+                        if !selected.is_empty()
+                            && let Ok(path) = highlight.build()
+                        {
+                            window.paint_path(path, rgb(colors::SELECTION));
+                        }
+                    },
+                )
+                .size_full(),
+            )
     }
 }
