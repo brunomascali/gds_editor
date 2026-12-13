@@ -7,8 +7,8 @@ use std::{
 use gds::{Boundary, Library, Rect};
 use gpui_kit::{
     ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, ParentElement,
-    PathBuilder, Render, StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement, px,
-    rgb,
+    PathBuilder, Render, ScrollEvent, StatefulInteractiveElement, Styled, canvas, div,
+    prelude::IntoElement, px, rgb,
 };
 
 use crate::{action::Action, colors, viewport::Viewport};
@@ -95,6 +95,15 @@ impl Render for CellView {
                 }
                 cx.notify();
             }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let Some(mut vp) = this.viewport.get() else {
+                    return;
+                };
+                let dy = event.delta.pixel_delta(px(20.)).y.as_f32();
+                vp.zoom_at(event.position, (dy * 0.002).exp());
+                this.viewport.set(Some(vp));
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
                     "delete" => {
@@ -117,6 +126,10 @@ impl Render for CellView {
                             }
                             cx.notify();
                         });
+                    }
+                    "f" => {
+                        this.viewport.set(None);
+                        cx.notify();
                     }
                     "z" if event.keystroke.modifiers.control => {
                         let Some(action) = this.actions.pop() else {
@@ -144,12 +157,16 @@ impl Render for CellView {
                 canvas(
                     |bounds, _, _| bounds,
                     move |_, bounds, window, _| {
-                        let Some(vp) = Viewport::fit(bounds, &extents, 0.9) else {
-                            viewport.set(None);
-                            return;
+                        let vp = match viewport.get() {
+                            Some(vp) => vp,
+                            None => {
+                                let Some(vp) = Viewport::fit(bounds, &extents, 0.9) else {
+                                    return;
+                                };
+                                viewport.set(Some(vp));
+                                vp
+                            }
                         };
-                        println!("{bounds:?} {vp:?}");
-                        viewport.set(Some(vp));
 
                         let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
                         let mut highlight = PathBuilder::stroke(px(2.));

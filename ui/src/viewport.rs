@@ -3,7 +3,7 @@ use gpui_kit::{Bounds, Pixels, point, px};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Viewport {
-    scale: f32,
+    pub scale: f32,
     off_x: f32,
     off_y: f32,
     min_x: i32,
@@ -36,6 +36,16 @@ impl Viewport {
             px(self.off_x + (p.x - self.min_x) as f32 * self.scale),
             px(self.off_y + (self.max_y - p.y) as f32 * self.scale),
         )
+    }
+
+    pub fn zoom_at(&mut self, anchor: gpui_kit::Point<Pixels>, factor: f32) {
+        let (ax, ay) = (anchor.x.as_f32(), anchor.y.as_f32());
+        let cell_x = (ax - self.off_x) / self.scale;
+        let cell_y = (ay - self.off_y) / self.scale;
+
+        self.scale *= factor;
+        self.off_x = ax - cell_x * self.scale;
+        self.off_y = ay - cell_y * self.scale;
     }
 
     pub fn screen_to_cell(&self, p: gpui_kit::Point<Pixels>) -> Point {
