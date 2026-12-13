@@ -11,7 +11,7 @@ mod record;
 
 pub use cell::Cell;
 pub use element::{Boundary, Element, Path, SRef, Text};
-pub use library::Library;
+pub use library::{Library, Rect};
 pub use path_type::PathType;
 pub use point::Point;
 
