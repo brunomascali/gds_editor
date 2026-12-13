@@ -1,3 +1,4 @@
+mod action;
 mod cell;
 mod colors;
 mod viewport;

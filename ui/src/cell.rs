@@ -6,17 +6,20 @@ use std::{
 
 use gds::{Boundary, Library};
 use gpui_kit::{
-    ClickEvent, Context, Entity, InteractiveElement, ParentElement, PathBuilder, Render,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement, px, rgb,
+    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, ParentElement,
+    PathBuilder, Render, StatefulInteractiveElement, Styled, canvas, div, prelude::IntoElement, px,
+    rgb,
 };
 
-use crate::{colors, viewport::Viewport};
+use crate::{action::Action, colors, viewport::Viewport};
 
 pub struct CellView {
     library: Entity<Library>,
     _cell_id: u64,
     viewport: Rc<Cell<Option<Viewport>>>,
     selected: HashSet<usize>,
+    focus_handle: FocusHandle,
+    actions: Vec<Action>,
 }
 
 impl CellView {
@@ -27,6 +30,8 @@ impl CellView {
             _cell_id: 0,
             viewport: Rc::new(Cell::new(None)),
             selected: HashSet::new(),
+            focus_handle: cx.focus_handle(),
+            actions: vec![],
         }
     }
 }
@@ -45,8 +50,10 @@ impl Render for CellView {
 
         div()
             .id("cell-view")
+            .track_focus(&self.focus_handle)
             .size_full()
-            .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
                 let Some(viewport) = this.viewport.get() else {
                     return;
                 };
@@ -84,6 +91,51 @@ impl Render for CellView {
                     }
                 }
                 cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                match event.keystroke.key.as_str() {
+                    "delete" => {
+                        let mut indices: Vec<usize> = this.selected.drain().collect();
+                        indices.sort_unstable_by(|a, b| b.cmp(a));
+
+                        this.library.update(cx, |library, cx| {
+                            let Some(cell) = library.cell_mut("AND2_X1") else {
+                                return;
+                            };
+
+                            if indices.len() == 1 {
+                                let index = *indices.first().unwrap();
+                                let element = cell.remove_element(index);
+                                this.actions.push(Action::DeleteElement { index, element });
+                            } else if indices.len() > 1 {
+                                let elements = cell.remove_elements(indices.clone());
+                                this.actions
+                                    .push(Action::DeleteElements { indices, elements });
+                            }
+                            cx.notify();
+                        });
+                    }
+                    "z" if event.keystroke.modifiers.control => {
+                        let Some(action) = this.actions.pop() else {
+                            return;
+                        };
+                        this.selected.clear();
+
+                        this.library.update(cx, |library, cx| {
+                            let cell = library.cell_mut("AND2_X1").unwrap();
+                            match action {
+                                Action::DeleteElement { index, element } => {
+                                    cell.add_element(index, element);
+                                }
+                                Action::DeleteElements { indices, elements } => {
+                                    cell.add_elements(indices, elements);
+                                }
+                            };
+                            cx.notify();
+                        });
+                    }
+                    c => println!("key: {}", c),
+                }
             }))
             .child(
                 canvas(

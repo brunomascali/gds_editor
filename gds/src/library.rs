@@ -22,6 +22,10 @@ impl Library {
         self.cells.iter().find(|c| c.name == name)
     }
 
+    pub fn cell_mut(&mut self, name: &str) -> Option<&mut Cell> {
+        self.cells.iter_mut().find(|c| c.name == name)
+    }
+
     pub fn cell_extents(&self, name: &str) -> Rect {
         let mut rect = Rect::default();
 
