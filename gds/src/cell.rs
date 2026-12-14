@@ -31,8 +31,39 @@ impl Cell {
         indices: impl IntoIterator<Item = usize>,
         elements: impl IntoIterator<Item = Element>,
     ) {
-        for (index, element) in indices.into_iter().zip(elements) {
+        let mut pairs: Vec<(usize, Element)> = indices.into_iter().zip(elements).collect();
+        pairs.sort_by_key(|(index, _)| *index);
+        for (index, element) in pairs {
             self.elements.insert(index, element);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::element::Text;
+
+    fn text(name: &str) -> Element {
+        Element::Text(Text {
+            text: name.into(),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn removing_then_adding_restores_original_order() {
+        let original: Vec<Element> = ["a", "b", "c", "d", "e"].map(text).to_vec();
+        let mut cell = Cell {
+            name: "TOP".into(),
+            elements: original.clone(),
+        };
+
+        let mut indices = vec![3, 1];
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        let removed = cell.remove_elements(indices.clone());
+        cell.add_elements(indices, removed);
+
+        assert_eq!(cell.elements, original);
     }
 }

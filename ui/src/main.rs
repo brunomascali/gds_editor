@@ -2,6 +2,7 @@ mod action;
 mod cell;
 mod colors;
 mod grid;
+mod leftmenu;
 mod toolbar;
 mod viewport;
 
@@ -13,18 +14,44 @@ use gpui_kit::{
     TaskExt, Window, WindowBounds, WindowOptions, application, div, px, rgb, size,
 };
 
-use crate::cell::CellView;
+use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
+
+use crate::leftmenu::LeftMenu;
+use crate::{cell::CellView, toolbar::Toolbar};
 
 struct Root {
+    toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
+    left_menu: Entity<LeftMenu>,
 }
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .bg(rgb(colors::BACKGROUND))
-            .child(self.cell_view.clone())
+            .child(self.toolbar.clone())
+            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("main-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(240.))
+                                .size_range(px(180.)..px(480.))
+                                .child(self.left_menu.clone()),
+                        )
+                        .child(
+                            resizable_panel().child(
+                                div()
+                                    .size_full()
+                                    .overflow_hidden()
+                                    .child(self.cell_view.clone()),
+                            ),
+                        ),
+                ),
+            )
     }
 }
 
@@ -35,12 +62,15 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
             let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
-            cx.open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
+                cx,
                 |_, cx| {
                     let library = cx.new(|_| lib);
                     let cell_view = cx.new(|cx| {
@@ -48,7 +78,13 @@ fn main() {
                         cell_view.set_path(path);
                         cell_view
                     });
-                    cx.new(|_| Root { cell_view })
+                    let toolbar = cx.new(|_| Toolbar::new(cell_view.clone()));
+                    let left_menu = cx.new(|_| LeftMenu {});
+                    cx.new(|_| Root {
+                        cell_view,
+                        toolbar,
+                        left_menu,
+                    })
                 },
             )
             .detach_and_log_err(cx);

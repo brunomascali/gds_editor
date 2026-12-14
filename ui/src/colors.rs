@@ -1,8 +1,10 @@
 use gpui_kit::{Rgba, rgba};
 
-pub const BACKGROUND: u32 = 0x1f1f1f;
-pub const SELECTION: u32 = 0xffffff;
-pub const GRID: u32 = 0x3a3a3a;
+pub const BACKGROUND: u32 = 0x1e1f22;
+pub const TOOLBAR: u32 = 0x2b2d30;
+pub const LEFTMENU: u32 = 0x2b2d30;
+pub const SELECTION: u32 = 0xdfe1e5;
+pub const GRID: u32 = 0x3c3f44;
 
 pub const LAYER_COLORS: [u32; 12] = [
     0x3b82f6, // blue

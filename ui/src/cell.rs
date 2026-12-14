@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::{action::Action, colors, grid, viewport::Viewport};
 
-const PAN_THRESHOLD: f32 = 3.0;
+const PAN_THRESHOLD: f32 = 6.0;
 
 pub struct CellView {
     library: Entity<Library>,
