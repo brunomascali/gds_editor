@@ -78,7 +78,7 @@ fn main() {
                         cell_view.set_path(path);
                         cell_view
                     });
-                    let toolbar = cx.new(|_| Toolbar::new(cell_view.clone()));
+                    let toolbar = cx.new(|cx| Toolbar::new(cell_view.clone(), cx));
                     let left_menu = cx.new(|_| LeftMenu {});
                     cx.new(|_| Root {
                         cell_view,

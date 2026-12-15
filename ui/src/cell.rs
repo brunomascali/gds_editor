@@ -12,7 +12,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
 };
 
-use crate::{action::Action, colors, grid, viewport::Viewport};
+use crate::{action::Action, colors, grid, toolbar::Tool, viewport::Viewport};
 
 const PAN_THRESHOLD: f32 = 6.0;
 
@@ -28,6 +28,7 @@ pub struct CellView {
     start_mouse: Option<Point<Pixels>>,
     press_position: Option<Point<Pixels>>,
     panning: bool,
+    current_tool: Tool,
 
     path: Option<PathBuf>,
 }
@@ -47,8 +48,19 @@ impl CellView {
             start_mouse: None,
             press_position: None,
             panning: false,
+            current_tool: Tool::Select,
             path: None,
         }
+    }
+
+    pub fn tool(&self) -> Tool {
+        self.current_tool
+    }
+
+    pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.current_tool = tool;
+        println!("Selecting tool: {:?}", tool);
+        cx.notify();
     }
 
     pub fn set_path(&mut self, path: PathBuf) {
@@ -178,6 +190,42 @@ impl CellView {
         cx.notify();
     }
 
+    pub fn move_polygon(
+        &mut self,
+        cx: &mut Context<Self>,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let Some(viewport) = self.viewport.get() else {
+            return;
+        };
+        let position = viewport.screen_to_cell(event.position);
+
+        let mut clicked: Vec<(usize, &Boundary)> = self
+            .library
+            .read(cx)
+            .cell("AND2_X1")
+            .unwrap()
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, el)| match el {
+                gds::Element::Boundary(boundary) if boundary.contains(position) => {
+                    Some((i, boundary))
+                }
+                _ => None,
+            })
+            .collect();
+        clicked.sort_by_key(|(_, b)| b.area());
+
+        self.selected.clear();
+        if let Some((i, _)) = clicked.first() {
+            self.selected.insert(*i);
+        }
+        cx.notify();
+    }
+
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(action) = self.actions.pop() else {
             return;
@@ -229,9 +277,12 @@ impl Render for CellView {
                 }
                 this.handle_click(cx, event, window)
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.dragging() {
                     this.move_around(cx, event);
+                }
+                if this.tool() == Tool::Move {
+                    this.move_polygon(cx, event, window);
                 }
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))

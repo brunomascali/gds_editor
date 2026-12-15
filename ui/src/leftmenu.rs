@@ -1,6 +1,6 @@
-use gpui_kit::{Render, Styled, div, rgb};
+use gpui_kit::{Entity, Render, Styled, div, rgb};
 
-use crate::colors;
+use crate::{cell::CellView, colors};
 
 pub struct LeftMenu {}
 

@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{cell::CellView, colors};
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
     #[default]
     Select,
@@ -20,15 +20,12 @@ pub enum Tool {
 
 pub struct Toolbar {
     cell_view: Entity<CellView>,
-    tool: Tool,
 }
 
 impl Toolbar {
-    pub fn new(cell_view: Entity<CellView>) -> Self {
-        Self {
-            cell_view,
-            tool: Tool::default(),
-        }
+    pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
+        Self { cell_view }
     }
 
     fn tool_button(
@@ -38,13 +35,15 @@ impl Toolbar {
         tool: Tool,
         cx: &mut Context<Self>,
     ) -> Button {
+        let current = self.cell_view.read(cx).tool();
+        let cell_view = self.cell_view.clone();
+
         Button::new(id)
             .ghost()
             .label(label)
-            .selected(self.tool == tool)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.tool = tool;
-                cx.notify();
+            .selected(current == tool)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cell_view.update(cx, |view, cx| view.set_tool(tool, cx));
             }))
     }
 
