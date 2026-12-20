@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use crate::element::Element;
+use crate::{
+    element::{Boundary, Element},
+    point::Point,
+};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Cell {
@@ -18,6 +21,22 @@ impl Cell {
                 Element::SRef(_) | Element::Text(_) => None,
             })
             .collect()
+    }
+
+    pub fn boundaries_at(&self, p: Point) -> impl Iterator<Item = (usize, &Boundary)> {
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, element)| match element {
+                Element::Boundary(boundary) if boundary.contains(p) => Some((i, boundary)),
+                _ => None,
+            })
+    }
+
+    pub fn smallest_boundary_at(&self, p: Point) -> Option<usize> {
+        self.boundaries_at(p)
+            .min_by_key(|(_, boundary)| boundary.area())
+            .map(|(i, _)| i)
     }
 
     pub fn remove_element(&mut self, index: usize) -> Element {
@@ -56,6 +75,61 @@ impl Cell {
 mod tests {
     use super::*;
     use crate::element::Text;
+
+    fn rect(layer: i16, x0: i32, y0: i32, x1: i32, y1: i32) -> Element {
+        Element::Boundary(Boundary {
+            layer,
+            coordinates: vec![
+                Point::new(x0, y0),
+                Point::new(x1, y0),
+                Point::new(x1, y1),
+                Point::new(x0, y1),
+            ],
+            ..Default::default()
+        })
+    }
+
+    fn cell(elements: Vec<Element>) -> Cell {
+        Cell {
+            name: "TOP".into(),
+            elements,
+        }
+    }
+
+    #[test]
+    fn boundaries_at_returns_only_containing_boundaries() {
+        let cell = cell(vec![
+            rect(1, 0, 0, 100, 100),
+            text("label"),
+            rect(2, 200, 200, 300, 300),
+            rect(3, 10, 10, 20, 20),
+        ]);
+
+        let hits: Vec<usize> = cell
+            .boundaries_at(Point::new(15, 15))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(hits, vec![0, 3]);
+    }
+
+    #[test]
+    fn smallest_boundary_at_prefers_smallest_area() {
+        let cell = cell(vec![rect(1, 0, 0, 100, 100), rect(2, 10, 10, 20, 20)]);
+        assert_eq!(cell.smallest_boundary_at(Point::new(15, 15)), Some(1));
+        assert_eq!(cell.smallest_boundary_at(Point::new(50, 50)), Some(0));
+    }
+
+    #[test]
+    fn smallest_boundary_at_breaks_ties_by_lowest_index() {
+        let cell = cell(vec![rect(1, 0, 0, 10, 10), rect(2, 0, 0, 10, 10)]);
+        assert_eq!(cell.smallest_boundary_at(Point::new(5, 5)), Some(0));
+    }
+
+    #[test]
+    fn smallest_boundary_at_misses_empty_space() {
+        let cell = cell(vec![rect(1, 0, 0, 10, 10)]);
+        assert_eq!(cell.smallest_boundary_at(Point::new(50, 50)), None);
+    }
 
     fn text(name: &str) -> Element {
         Element::Text(Text {

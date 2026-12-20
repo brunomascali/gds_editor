@@ -5,12 +5,11 @@ use std::{
     rc::Rc,
 };
 
-use gds::{Boundary, Library, Rect};
+use gds::{Library, Rect};
 use gpui_kit::{
     App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    StatefulInteractiveElement, Styled, Window, canvas, component::menu::ContextMenuExt, div,
-    prelude::IntoElement, px, rgb,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
 };
 
 use crate::{action::Action, colors, grid, toolbar::Tool, viewport::Viewport};
@@ -20,8 +19,12 @@ const PAN_THRESHOLD: f32 = 6.0;
 pub struct CellView {
     library: Entity<Library>,
     current_cell: String,
+
     viewport: Rc<Cell<Option<Viewport>>>,
     selected: HashSet<usize>,
+    hovered: Option<usize>,
+    /// Cell-space point where the current move started (Move tool only).
+    move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
     actions: Vec<Action>,
     extents: Rect,
@@ -44,6 +47,8 @@ impl CellView {
             current_cell,
             viewport: Rc::new(Cell::new(None)),
             selected: HashSet::new(),
+            hovered: None,
+            move_anchor: None,
             focus_handle: cx.focus_handle(),
             actions: vec![],
             extents,
@@ -65,6 +70,7 @@ impl CellView {
 
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.current_tool = tool;
+        self.move_anchor = None;
         println!("Selecting tool: {:?}", tool);
         cx.notify();
     }
@@ -161,37 +167,17 @@ impl CellView {
             return;
         };
         let position = viewport.screen_to_cell(event.position());
-
-        let mut clicked: Vec<(usize, &Boundary)> = self
-            .library
-            .read(cx)
-            .cell("AND2_X1")
-            .unwrap()
-            .elements
-            .iter()
-            .enumerate()
-            .filter_map(|(i, el)| match el {
-                gds::Element::Boundary(boundary) if boundary.contains(position) => {
-                    Some((i, boundary))
-                }
-                _ => None,
-            })
-            .collect();
-        clicked.sort_by_key(|(_, b)| b.area());
+        let clicked = self.get_cell(cx).smallest_boundary_at(position);
 
         if event.modifiers().shift {
-            if let Some((i, _)) = clicked.first() {
-                if self.selected.contains(i) {
-                    self.selected.remove(i);
-                } else {
-                    self.selected.insert(*i);
-                }
+            if let Some(i) = clicked
+                && !self.selected.remove(&i)
+            {
+                self.selected.insert(i);
             }
         } else {
             self.selected.clear();
-            if let Some((i, _)) = clicked.first() {
-                self.selected.insert(*i);
-            }
+            self.selected.extend(clicked);
         }
         cx.notify();
     }
@@ -206,29 +192,13 @@ impl CellView {
         let Some(viewport) = self.viewport.get() else {
             return;
         };
-        let position = viewport.screen_to_cell(event.position);
-
-        let mut clicked: Vec<(usize, &Boundary)> = self
-            .library
-            .read(cx)
-            .cell("AND2_X1")
-            .unwrap()
-            .elements
-            .iter()
-            .enumerate()
-            .filter_map(|(i, el)| match el {
-                gds::Element::Boundary(boundary) if boundary.contains(position) => {
-                    Some((i, boundary))
-                }
-                _ => None,
-            })
-            .collect();
-        clicked.sort_by_key(|(_, b)| b.area());
-
-        self.selected.clear();
-        if let Some((i, _)) = clicked.first() {
-            self.selected.insert(*i);
+        if self.selected.is_empty() {
+            self.move_anchor = None;
+            return;
         }
+
+        self.move_anchor
+            .get_or_insert_with(|| viewport.screen_to_cell(event.position));
         cx.notify();
     }
 
@@ -251,6 +221,17 @@ impl CellView {
             cx.notify();
         });
     }
+
+    pub fn update_hover(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
+        let hovered = self.viewport.get().and_then(|viewport| {
+            let point = viewport.screen_to_cell(position);
+            self.get_cell(cx).smallest_boundary_at(point)
+        });
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            cx.notify();
+        }
+    }
 }
 
 impl Render for CellView {
@@ -264,6 +245,11 @@ impl Render for CellView {
         let elements = library.cell("AND2_X1").unwrap().elements.clone();
         let viewport = self.viewport.clone();
         let selected = self.selected.clone();
+        let hovered = self.hovered.filter(|i| !selected.contains(i));
+        let move_anchor = match self.tool() {
+            Tool::Move => self.move_anchor,
+            _ => None,
+        };
 
         div()
             .id("cell-view")
@@ -286,6 +272,8 @@ impl Render for CellView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.dragging() {
                     this.move_around(cx, event);
+                } else {
+                    this.update_hover(cx, event.position);
                 }
                 if this.tool() == Tool::Move {
                     this.move_polygon(cx, event, window);
@@ -318,8 +306,13 @@ impl Render for CellView {
 
                         grid::paint(window, bounds, &vp);
 
+                        let move_offset = move_anchor
+                            .map(|anchor| vp.screen_to_cell(window.mouse_position()) - anchor)
+                            .unwrap_or_default();
+
                         let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
                         let mut highlight = PathBuilder::stroke(px(2.));
+                        let mut hover = PathBuilder::stroke(px(1.5));
                         for (i, element) in elements.iter().enumerate() {
                             if let gds::Element::Boundary(boundary) = element {
                                 let points: Vec<_> = boundary
@@ -341,11 +334,23 @@ impl Render for CellView {
                                 path.close();
 
                                 if selected.contains(&i) {
-                                    highlight.move_to(first);
-                                    for &p in rest {
-                                        highlight.line_to(p);
+                                    let mut moved = boundary
+                                        .coordinates
+                                        .iter()
+                                        .map(|&p| vp.cell_to_screen(p + move_offset));
+                                    if let Some(first) = moved.next() {
+                                        highlight.move_to(first);
+                                        for p in moved {
+                                            highlight.line_to(p);
+                                        }
+                                        highlight.close();
                                     }
-                                    highlight.close();
+                                } else if hovered == Some(i) {
+                                    hover.move_to(first);
+                                    for &p in rest {
+                                        hover.line_to(p);
+                                    }
+                                    hover.close();
                                 }
                             }
                         }
@@ -354,6 +359,12 @@ impl Render for CellView {
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, colors::layer_color(layer));
                             }
+                        }
+
+                        if hovered.is_some()
+                            && let Ok(path) = hover.build()
+                        {
+                            window.paint_path(path, colors::hover_color());
                         }
 
                         if !selected.is_empty()

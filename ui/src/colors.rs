@@ -4,6 +4,8 @@ pub const BACKGROUND: u32 = 0x1e1f22;
 pub const TOOLBAR: u32 = 0x2b2d30;
 pub const LEFTMENU: u32 = 0x2b2d30;
 pub const SELECTION: u32 = 0xdfe1e5;
+pub const HOVER: u32 = 0xdfe1e5;
+const HOVER_ALPHA: u32 = 0x99;
 pub const GRID: u32 = 0x3c3f44;
 
 pub const LAYER_COLORS: [u32; 12] = [
@@ -26,4 +28,8 @@ const LAYER_ALPHA: u32 = 0x66;
 pub fn layer_color(layer: i16) -> Rgba {
     let index = layer.rem_euclid(LAYER_COLORS.len() as i16) as usize;
     rgba((LAYER_COLORS[index] << 8) | LAYER_ALPHA)
+}
+
+pub fn hover_color() -> Rgba {
+    rgba((HOVER << 8) | HOVER_ALPHA)
 }
