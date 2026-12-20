@@ -3,6 +3,7 @@ mod cell_view;
 mod colors;
 mod grid;
 mod leftmenu;
+mod painter;
 mod toolbar;
 mod viewport;
 

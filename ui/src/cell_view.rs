@@ -1,6 +1,6 @@
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -8,11 +8,17 @@ use std::{
 use gds::{Library, Rect};
 use gpui_kit::{
     App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px,
 };
 
-use crate::{action::Action, colors, grid, toolbar::Tool, viewport::Viewport};
+use crate::{
+    action::Action,
+    grid,
+    painter::{self, Overlay},
+    toolbar::Tool,
+    viewport::Viewport,
+};
 
 const PAN_THRESHOLD: f32 = 6.0;
 
@@ -23,7 +29,6 @@ pub struct CellView {
     viewport: Rc<Cell<Option<Viewport>>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
-    /// Cell-space point where the current move started (Move tool only).
     move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
     actions: Vec<Action>,
@@ -244,11 +249,13 @@ impl Render for CellView {
         let extents = self.extents.clone();
         let elements = library.cell("AND2_X1").unwrap().elements.clone();
         let viewport = self.viewport.clone();
-        let selected = self.selected.clone();
-        let hovered = self.hovered.filter(|i| !selected.contains(i));
-        let move_anchor = match self.tool() {
-            Tool::Move => self.move_anchor,
-            _ => None,
+        let overlay = Overlay {
+            selected: self.selected.clone(),
+            hovered: self.hovered,
+            move_anchor: match self.tool() {
+                Tool::Move => self.move_anchor,
+                _ => None,
+            },
         };
 
         div()
@@ -305,73 +312,7 @@ impl Render for CellView {
                         };
 
                         grid::paint(window, bounds, &vp);
-
-                        let move_offset = move_anchor
-                            .map(|anchor| vp.screen_to_cell(window.mouse_position()) - anchor)
-                            .unwrap_or_default();
-
-                        let mut layers: BTreeMap<i16, PathBuilder> = BTreeMap::new();
-                        let mut highlight = PathBuilder::stroke(px(2.));
-                        let mut hover = PathBuilder::stroke(px(1.5));
-                        for (i, element) in elements.iter().enumerate() {
-                            if let gds::Element::Boundary(boundary) = element {
-                                let points: Vec<_> = boundary
-                                    .coordinates
-                                    .iter()
-                                    .map(|&p| vp.cell_to_screen(p))
-                                    .collect();
-                                let Some((&first, rest)) = points.split_first() else {
-                                    continue;
-                                };
-
-                                let path = layers
-                                    .entry(boundary.layer)
-                                    .or_insert_with(PathBuilder::fill);
-                                path.move_to(first);
-                                for &p in rest {
-                                    path.line_to(p);
-                                }
-                                path.close();
-
-                                if selected.contains(&i) {
-                                    let mut moved = boundary
-                                        .coordinates
-                                        .iter()
-                                        .map(|&p| vp.cell_to_screen(p + move_offset));
-                                    if let Some(first) = moved.next() {
-                                        highlight.move_to(first);
-                                        for p in moved {
-                                            highlight.line_to(p);
-                                        }
-                                        highlight.close();
-                                    }
-                                } else if hovered == Some(i) {
-                                    hover.move_to(first);
-                                    for &p in rest {
-                                        hover.line_to(p);
-                                    }
-                                    hover.close();
-                                }
-                            }
-                        }
-
-                        for (layer, path) in layers {
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, colors::layer_color(layer));
-                            }
-                        }
-
-                        if hovered.is_some()
-                            && let Ok(path) = hover.build()
-                        {
-                            window.paint_path(path, colors::hover_color());
-                        }
-
-                        if !selected.is_empty()
-                            && let Ok(path) = highlight.build()
-                        {
-                            window.paint_path(path, rgb(colors::SELECTION));
-                        }
+                        painter::paint_cell(window, &vp, &elements, &overlay);
                     },
                 )
                 .size_full(),
