@@ -88,4 +88,95 @@ impl Boundary {
         }
         twice_area.abs() as i32 / 2
     }
+
+    pub fn translate(&mut self, offset: Point) {
+        for p in &mut self.coordinates {
+            *p = *p + offset;
+        }
+    }
+}
+
+impl Element {
+    pub fn translate(&mut self, offset: Point) {
+        match self {
+            Element::Boundary(boundary) => boundary.translate(offset),
+            Element::Path(path) => path.translate(offset),
+            Element::SRef(sref) => sref.translate(offset),
+            Element::Text(text) => text.translate(offset),
+        }
+    }
+}
+
+impl Path {
+    pub fn translate(&mut self, offset: Point) {
+        for p in &mut self.coordinates {
+            *p = *p + offset;
+        }
+    }
+}
+
+impl SRef {
+    pub fn translate(&mut self, offset: Point) {
+        self.position = self.position + offset;
+    }
+}
+
+impl Text {
+    pub fn translate(&mut self, offset: Point) {
+        self.position = self.position + offset;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translate_boundary_moves_every_coordinate() {
+        let mut element = Element::Boundary(Boundary {
+            coordinates: vec![Point::new(0, 0), Point::new(10, 0), Point::new(10, 5)],
+            ..Default::default()
+        });
+        element.translate(Point::new(3, -2));
+        let Element::Boundary(boundary) = element else {
+            unreachable!()
+        };
+        assert_eq!(
+            boundary.coordinates,
+            vec![Point::new(3, -2), Point::new(13, -2), Point::new(13, 3)]
+        );
+    }
+
+    #[test]
+    fn translate_path_moves_every_coordinate() {
+        let mut element = Element::Path(Path {
+            coordinates: vec![Point::new(1, 1), Point::new(4, 1)],
+            ..Default::default()
+        });
+        element.translate(Point::new(-1, 2));
+        let Element::Path(path) = element else {
+            unreachable!()
+        };
+        assert_eq!(path.coordinates, vec![Point::new(0, 3), Point::new(3, 3)]);
+    }
+
+    #[test]
+    fn translate_sref_and_text_move_position() {
+        let mut sref = Element::SRef(SRef {
+            cell: "SUB".into(),
+            position: Point::new(5, 5),
+        });
+        let mut text = Element::Text(Text {
+            position: Point::new(-5, 0),
+            ..Default::default()
+        });
+        sref.translate(Point::new(1, 1));
+        text.translate(Point::new(1, 1));
+        assert!(
+            matches!(sref, Element::SRef(SRef { position, .. }) if position == Point::new(6, 6))
+        );
+        assert!(
+            matches!(text, Element::Text(Text { position, .. }) if position == Point::new(-4, 1))
+        );
+    }
 }
