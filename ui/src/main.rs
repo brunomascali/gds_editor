@@ -1,5 +1,5 @@
 mod action;
-mod cell;
+mod cell_view;
 mod colors;
 mod grid;
 mod leftmenu;
@@ -17,7 +17,8 @@ use gpui_kit::{
 use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
 
 use crate::leftmenu::LeftMenu;
-use crate::{cell::CellView, toolbar::Toolbar};
+use crate::leftmenu::layer_list::LayerList;
+use crate::{cell_view::CellView, toolbar::Toolbar};
 
 struct Root {
     toolbar: Entity<Toolbar>,
@@ -73,16 +74,21 @@ fn main() {
                 cx,
                 |_, cx| {
                     let library = cx.new(|_| lib);
+
                     let cell_view = cx.new(|cx| {
                         let mut cell_view = CellView::new(library, cx);
                         cell_view.set_path(path);
                         cell_view
                     });
+
                     let toolbar = cx.new(|cx| Toolbar::new(cell_view.clone(), cx));
-                    let left_menu = cx.new(|_| LeftMenu {});
+
+                    let layers = cell_view.read(cx).get_cell(cx).layers();
+                    let layer_list = cx.new(|_| LayerList { layers });
+                    let left_menu = cx.new(|_| LeftMenu { layer_list });
                     cx.new(|_| Root {
-                        cell_view,
                         toolbar,
+                        cell_view,
                         left_menu,
                     })
                 },

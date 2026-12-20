@@ -7,9 +7,10 @@ use std::{
 
 use gds::{Boundary, Library, Rect};
 use gpui_kit::{
-    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
+    App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Point, Render, ScrollEvent,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px, rgb,
+    StatefulInteractiveElement, Styled, Window, canvas, component::menu::ContextMenuExt, div,
+    prelude::IntoElement, px, rgb,
 };
 
 use crate::{action::Action, colors, grid, toolbar::Tool, viewport::Viewport};
@@ -18,7 +19,7 @@ const PAN_THRESHOLD: f32 = 6.0;
 
 pub struct CellView {
     library: Entity<Library>,
-    _cell_id: u64,
+    current_cell: String,
     viewport: Rc<Cell<Option<Viewport>>>,
     selected: HashSet<usize>,
     focus_handle: FocusHandle,
@@ -36,10 +37,11 @@ pub struct CellView {
 impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        let extents = library.read(cx).cell_extents("AND2_X1");
+        let current_cell = library.read(cx).cells.first().unwrap().name.clone();
+        let extents = library.read(cx).cell_extents(&current_cell);
         Self {
             library,
-            _cell_id: 0,
+            current_cell,
             viewport: Rc::new(Cell::new(None)),
             selected: HashSet::new(),
             focus_handle: cx.focus_handle(),
@@ -51,6 +53,10 @@ impl CellView {
             current_tool: Tool::Select,
             path: None,
         }
+    }
+
+    pub fn get_cell<'a>(&self, cx: &'a App) -> &'a gds::Cell {
+        self.library.read(cx).cell(&self.current_cell).unwrap()
     }
 
     pub fn tool(&self) -> Tool {
@@ -72,7 +78,7 @@ impl CellView {
         indices.sort_unstable_by(|a, b| b.cmp(a));
 
         self.library.update(cx, |library, cx| {
-            let Some(cell) = library.cell_mut("AND2_X1") else {
+            let Some(cell) = library.cell_mut(&self.current_cell) else {
                 return;
             };
 

@@ -1,0 +1,25 @@
+pub mod layer_list;
+
+use gpui_kit::{Entity, ParentElement, Render, Styled, base::StyledExt, div, rgb};
+
+use crate::{colors, leftmenu::layer_list::LayerList};
+
+pub struct LeftMenu {
+    pub layer_list: Entity<LayerList>,
+}
+
+impl Render for LeftMenu {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::prelude::Context<Self>,
+    ) -> impl gpui_kit::prelude::IntoElement {
+        div()
+            .size_full()
+            .px_2()
+            .flex()
+            .flex_col()
+            .bg(rgb(colors::LEFTMENU))
+            .child(self.layer_list.clone())
+    }
+}

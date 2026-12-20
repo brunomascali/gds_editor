@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::element::Element;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -7,6 +9,17 @@ pub struct Cell {
 }
 
 impl Cell {
+    pub fn layers(&self) -> BTreeSet<i16> {
+        self.elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Boundary(boundary) => Some(boundary.layer),
+                Element::Path(path) => Some(path.layer),
+                Element::SRef(_) | Element::Text(_) => None,
+            })
+            .collect()
+    }
+
     pub fn remove_element(&mut self, index: usize) -> Element {
         self.elements.remove(index)
     }

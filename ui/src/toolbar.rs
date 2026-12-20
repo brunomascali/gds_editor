@@ -8,7 +8,7 @@ use gpui_kit::{
     div, px, rgb,
 };
 
-use crate::{cell::CellView, colors};
+use crate::{cell_view::CellView, colors};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
