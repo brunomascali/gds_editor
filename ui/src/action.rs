@@ -1,4 +1,4 @@
-use gds::Element;
+use gds::{Element, Point};
 
 pub enum Action {
     DeleteElement {
@@ -8,5 +8,9 @@ pub enum Action {
     DeleteElements {
         indices: Vec<usize>,
         elements: Vec<Element>,
+    },
+    MoveElements {
+        indices: Vec<usize>,
+        offset: Point,
     },
 }

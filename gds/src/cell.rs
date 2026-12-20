@@ -39,6 +39,14 @@ impl Cell {
             .map(|(i, _)| i)
     }
 
+    pub fn translate_elements(&mut self, indices: impl IntoIterator<Item = usize>, offset: Point) {
+        for i in indices {
+            if let Some(element) = self.elements.get_mut(i) {
+                element.translate(offset);
+            }
+        }
+    }
+
     pub fn remove_element(&mut self, index: usize) -> Element {
         self.elements.remove(index)
     }
@@ -123,6 +131,14 @@ mod tests {
     fn smallest_boundary_at_breaks_ties_by_lowest_index() {
         let cell = cell(vec![rect(1, 0, 0, 10, 10), rect(2, 0, 0, 10, 10)]);
         assert_eq!(cell.smallest_boundary_at(Point::new(5, 5)), Some(0));
+    }
+
+    #[test]
+    fn translate_elements_moves_only_given_indices() {
+        let mut cell = cell(vec![rect(1, 0, 0, 10, 10), rect(2, 0, 0, 10, 10)]);
+        cell.translate_elements([1, 7], Point::new(100, 0));
+        assert_eq!(cell.smallest_boundary_at(Point::new(5, 5)), Some(0));
+        assert_eq!(cell.smallest_boundary_at(Point::new(105, 5)), Some(1));
     }
 
     #[test]

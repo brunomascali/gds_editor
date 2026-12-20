@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use gds::Element;
 use gpui_kit::{PathBuilder, Pixels, Point, Window, px, rgb};
 
-use crate::{colors, viewport::Viewport};
+use crate::{colors, grid, viewport::Viewport};
 
 const SELECTION_WIDTH_PX: f32 = 2.0;
 const HOVER_WIDTH_PX: f32 = 1.5;
@@ -13,12 +13,18 @@ pub struct Overlay {
     pub selected: HashSet<usize>,
     pub hovered: Option<usize>,
     pub move_anchor: Option<gds::Point>,
+    pub user_unit: f64,
 }
 
 pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], overlay: &Overlay) {
     let move_offset = overlay
         .move_anchor
-        .map(|anchor| vp.screen_to_cell(window.mouse_position()) - anchor)
+        .map(|anchor| {
+            grid::snap(
+                vp.screen_to_cell(window.mouse_position()) - anchor,
+                grid::step(vp.scale, overlay.user_unit),
+            )
+        })
         .unwrap_or_default();
     let hovered = overlay.hovered.filter(|i| !overlay.selected.contains(i));
 
@@ -43,6 +49,9 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
         trace(fill, to_screen(gds::Point::default()));
 
         if overlay.selected.contains(&i) {
+            if overlay.move_anchor.is_some() {
+                trace(fill, to_screen(move_offset));
+            }
             trace(&mut selection, to_screen(move_offset));
         } else if hovered == Some(i) {
             trace(&mut hover, to_screen(gds::Point::default()));

@@ -172,14 +172,15 @@ impl CellView {
             return;
         };
         let position = viewport.screen_to_cell(event.position());
+        if self.current_tool == Tool::Move {
+            let step = grid::step(viewport.scale, self.library.read(cx).user_unit);
+            self.move_click(cx, position, step, event.modifiers().shift);
+            return;
+        }
         let clicked = self.get_cell(cx).smallest_boundary_at(position);
 
         if event.modifiers().shift {
-            if let Some(i) = clicked
-                && !self.selected.remove(&i)
-            {
-                self.selected.insert(i);
-            }
+            self.toggle_selected(clicked);
         } else {
             self.selected.clear();
             self.selected.extend(clicked);
@@ -187,24 +188,58 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn move_polygon(
+    fn toggle_selected(&mut self, index: Option<usize>) {
+        if let Some(i) = index
+            && !self.selected.remove(&i)
+        {
+            self.selected.insert(i);
+        }
+    }
+
+    fn move_click(
         &mut self,
         cx: &mut Context<Self>,
-        event: &MouseMoveEvent,
-        window: &mut Window,
+        position: gds::Point,
+        step: Option<i64>,
+        shift: bool,
     ) {
-        window.focus(&self.focus_handle, cx);
-        let Some(viewport) = self.viewport.get() else {
-            return;
-        };
-        if self.selected.is_empty() {
-            self.move_anchor = None;
-            return;
+        match self.move_anchor.take() {
+            None => {
+                let clicked = self.get_cell(cx).smallest_boundary_at(position);
+                if shift {
+                    self.toggle_selected(clicked);
+                } else {
+                    let Some(i) = clicked else {
+                        return;
+                    };
+                    if !self.selected.contains(&i) {
+                        self.selected.clear();
+                        self.selected.insert(i);
+                    }
+                    self.move_anchor = Some(position);
+                }
+            }
+            Some(anchor) => {
+                let offset = grid::snap(position - anchor, step);
+                let indices: Vec<usize> = self.selected.iter().copied().collect();
+                if offset != gds::Point::default() && !indices.is_empty() {
+                    self.library.update(cx, |library, cx| {
+                        if let Some(cell) = library.cell_mut(&self.current_cell) {
+                            cell.translate_elements(indices.iter().copied(), offset);
+                            cx.notify();
+                        }
+                    });
+                    self.actions.push(Action::MoveElements { indices, offset });
+                }
+            }
         }
-
-        self.move_anchor
-            .get_or_insert_with(|| viewport.screen_to_cell(event.position));
         cx.notify();
+    }
+
+    pub fn cancel_move(&mut self, cx: &mut Context<Self>) {
+        if self.move_anchor.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -221,6 +256,9 @@ impl CellView {
                 }
                 Action::DeleteElements { indices, elements } => {
                     cell.add_elements(indices, elements);
+                }
+                Action::MoveElements { indices, offset } => {
+                    cell.translate_elements(indices, gds::Point::default() - offset);
                 }
             };
             cx.notify();
@@ -256,7 +294,9 @@ impl Render for CellView {
                 Tool::Move => self.move_anchor,
                 _ => None,
             },
+            user_unit: library.user_unit,
         };
+        let user_unit = library.user_unit;
 
         div()
             .id("cell-view")
@@ -276,14 +316,14 @@ impl Render for CellView {
                 }
                 this.handle_click(cx, event, window)
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 if event.dragging() {
                     this.move_around(cx, event);
                 } else {
                     this.update_hover(cx, event.position);
                 }
-                if this.tool() == Tool::Move {
-                    this.move_polygon(cx, event, window);
+                if this.move_anchor.is_some() {
+                    cx.notify();
                 }
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
@@ -291,6 +331,7 @@ impl Render for CellView {
                 match event.keystroke.key.as_str() {
                     "delete" => this.delete_polygon(cx),
                     "f" => this.fit_to_screen(cx),
+                    "escape" => this.cancel_move(cx),
                     "s" if event.keystroke.modifiers.control => this.save(cx),
                     "z" if event.keystroke.modifiers.control => this.undo(cx),
                     c => println!("key: {}", c),
@@ -311,7 +352,7 @@ impl Render for CellView {
                             }
                         };
 
-                        grid::paint(window, bounds, &vp);
+                        grid::paint(window, bounds, &vp, user_unit);
                         painter::paint_cell(window, &vp, &elements, &overlay);
                     },
                 )
