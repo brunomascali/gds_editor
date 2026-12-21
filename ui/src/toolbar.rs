@@ -84,7 +84,6 @@ impl Render for Toolbar {
                         self.action_button("delete", "Delete", |view, cx| view.delete_polygon(cx)),
                     )
                     .child(self.action_button("undo", "Undo", |view, cx| view.undo(cx)))
-                    .child(self.action_button("fit", "Fit", |view, cx| view.fit_to_screen(cx)))
                     .child(self.action_button("save", "Save", |view, cx| view.save(cx))),
             )
     }

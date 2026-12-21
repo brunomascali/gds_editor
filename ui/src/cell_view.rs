@@ -7,8 +7,8 @@ use std::{
 
 use gds::{Library, Rect};
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
+    App, Bounds, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px,
 };
 
@@ -18,15 +18,18 @@ use crate::{
     painter::{self, Overlay},
     toolbar::Tool,
     viewport::Viewport,
+    zoom_controls::zoom_controls,
 };
 
 const PAN_THRESHOLD: f32 = 6.0;
+const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 
 pub struct CellView {
     library: Entity<Library>,
     current_cell: String,
 
     viewport: Rc<Cell<Option<Viewport>>>,
+    canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
     move_anchor: Option<gds::Point>,
@@ -51,6 +54,7 @@ impl CellView {
             library,
             current_cell,
             viewport: Rc::new(Cell::new(None)),
+            canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
             hovered: None,
             move_anchor: None,
@@ -161,6 +165,29 @@ impl CellView {
         cx.notify();
     }
 
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.zoom_centered(cx, ZOOM_BUTTON_FACTOR);
+    }
+
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.zoom_centered(cx, 1. / ZOOM_BUTTON_FACTOR);
+    }
+
+    fn zoom_centered(&mut self, cx: &mut Context<Self>, factor: f32) {
+        let Some(mut vp) = self.viewport.get() else {
+            return;
+        };
+        vp.zoom_at(self.canvas_bounds.get().center(), factor);
+        self.viewport.set(Some(vp));
+        cx.notify();
+    }
+
+    pub fn cancel_press(&mut self) {
+        self.press_position = None;
+        self.start_mouse = None;
+        self.panning = false;
+    }
+
     pub fn handle_click(
         &mut self,
         cx: &mut Context<Self>,
@@ -210,6 +237,8 @@ impl CellView {
                     self.toggle_selected(clicked);
                 } else {
                     let Some(i) = clicked else {
+                        self.selected.clear();
+                        cx.notify();
                         return;
                     };
                     if !self.selected.contains(&i) {
@@ -287,6 +316,7 @@ impl Render for CellView {
         let extents = self.extents.clone();
         let elements = library.cell("AND2_X1").unwrap().elements.clone();
         let viewport = self.viewport.clone();
+        let canvas_bounds = self.canvas_bounds.clone();
         let overlay = Overlay {
             selected: self.selected.clone(),
             hovered: self.hovered,
@@ -301,6 +331,7 @@ impl Render for CellView {
         div()
             .id("cell-view")
             .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
             .on_mouse_down(
                 MouseButton::Left,
@@ -341,6 +372,7 @@ impl Render for CellView {
                 canvas(
                     |bounds, _, _| bounds,
                     move |_, bounds, window, _| {
+                        canvas_bounds.set(bounds);
                         let vp = match viewport.get() {
                             Some(vp) => vp,
                             None => {
@@ -358,5 +390,6 @@ impl Render for CellView {
                 )
                 .size_full(),
             )
+            .child(zoom_controls(cx))
     }
 }

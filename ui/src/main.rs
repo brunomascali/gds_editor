@@ -6,6 +6,7 @@ mod leftmenu;
 mod painter;
 mod toolbar;
 mod viewport;
+mod zoom_controls;
 
 use std::path::PathBuf;
 
