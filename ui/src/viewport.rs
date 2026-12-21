@@ -6,6 +6,7 @@ pub struct Viewport {
     pub scale: f32,
     pub off_x: f32,
     pub off_y: f32,
+    fit_scale: f32,
     min_x: i32,
     max_y: i32,
 }
@@ -24,11 +25,16 @@ impl Viewport {
 
         Some(Self {
             scale,
+            fit_scale: scale,
             off_x: bounds.origin.x.as_f32() + (bw - ext_w * scale) / 2.,
             off_y: bounds.origin.y.as_f32() + (bh - ext_h * scale) / 2.,
             min_x: extents.min.x,
             max_y: extents.max.y,
         })
+    }
+
+    pub fn zoom_percent(&self) -> f32 {
+        self.scale / self.fit_scale * 100.
     }
 
     pub fn cell_to_screen(&self, p: Point) -> gpui_kit::Point<Pixels> {
@@ -53,5 +59,27 @@ impl Viewport {
             self.min_x + ((p.x.as_f32() - self.off_x) / self.scale).round() as i32,
             self.max_y - ((p.y.as_f32() - self.off_y) / self.scale).round() as i32,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::size;
+
+    #[test]
+    fn zoom_percent_is_relative_to_fit() {
+        let bounds = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(800.), px(600.)),
+        };
+        let extents = Rect {
+            min: Point::new(0, 0),
+            max: Point::new(1000, 1000),
+        };
+        let mut vp = Viewport::fit(bounds, &extents, 0.9).unwrap();
+        assert_eq!(vp.zoom_percent().round(), 100.);
+        vp.zoom_at(bounds.center(), 1.25);
+        assert_eq!(vp.zoom_percent().round(), 125.);
     }
 }

@@ -88,6 +88,10 @@ impl CellView {
         self.library.read(cx).db_unit
     }
 
+    pub fn zoom_percent(&self) -> f32 {
+        self.viewport.get().map_or(100., |vp| vp.zoom_percent())
+    }
+
     pub fn tool(&self) -> Tool {
         self.current_tool
     }
