@@ -2,13 +2,13 @@ pub mod layer_list;
 
 use gpui_kit::{Entity, ParentElement, Render, Styled, base::StyledExt, div, rgb};
 
-use crate::{colors, leftmenu::layer_list::LayerList};
+use crate::{colors, rightmenu::layer_list::LayerList};
 
-pub struct LeftMenu {
+pub struct RightMenu {
     pub layer_list: Entity<LayerList>,
 }
 
-impl Render for LeftMenu {
+impl Render for RightMenu {
     fn render(
         &mut self,
         _window: &mut gpui_kit::Window,
@@ -19,7 +19,7 @@ impl Render for LeftMenu {
             .px_2()
             .flex()
             .flex_col()
-            .bg(rgb(colors::LEFTMENU))
+            .bg(rgb(colors::RIGHTMENU))
             .child(self.layer_list.clone())
     }
 }

@@ -1,9 +1,10 @@
 mod action;
+mod bottombar;
 mod cell_view;
 mod colors;
 mod grid;
-mod leftmenu;
 mod painter;
+mod rightmenu;
 mod toolbar;
 mod viewport;
 mod zoom_controls;
@@ -18,14 +19,15 @@ use gpui_kit::{
 
 use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
 
-use crate::leftmenu::LeftMenu;
-use crate::leftmenu::layer_list::LayerList;
-use crate::{cell_view::CellView, toolbar::Toolbar};
+use crate::rightmenu::RightMenu;
+use crate::rightmenu::layer_list::LayerList;
+use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
 
 struct Root {
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
-    left_menu: Entity<LeftMenu>,
+    right_menu: Entity<RightMenu>,
+    bottom_bar: Entity<BottomBar>,
 }
 
 impl Render for Root {
@@ -40,21 +42,22 @@ impl Render for Root {
                 div().flex_1().min_h_0().child(
                     h_resizable("main-split")
                         .child(
-                            resizable_panel()
-                                .size(px(240.))
-                                .size_range(px(180.)..px(480.))
-                                .child(self.left_menu.clone()),
-                        )
-                        .child(
                             resizable_panel().child(
                                 div()
                                     .size_full()
                                     .overflow_hidden()
                                     .child(self.cell_view.clone()),
                             ),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(px(240.))
+                                .size_range(px(180.)..px(480.))
+                                .child(self.right_menu.clone()),
                         ),
                 ),
             )
+            .child(self.bottom_bar.clone())
     }
 }
 
@@ -85,13 +88,16 @@ fn main() {
 
                     let toolbar = cx.new(|cx| Toolbar::new(cell_view.clone(), cx));
 
+                    let bottom_bar = cx.new(|cx| BottomBar::new(cell_view.clone(), cx));
+
                     let layers = cell_view.read(cx).get_cell(cx).layers();
                     let layer_list = cx.new(|_| LayerList { layers });
-                    let left_menu = cx.new(|_| LeftMenu { layer_list });
+                    let right_menu = cx.new(|_| RightMenu { layer_list });
                     cx.new(|_| Root {
                         toolbar,
                         cell_view,
-                        left_menu,
+                        right_menu,
+                        bottom_bar,
                     })
                 },
             )

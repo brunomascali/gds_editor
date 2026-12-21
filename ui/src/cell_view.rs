@@ -7,9 +7,10 @@ use std::{
 
 use gds::{Library, Rect};
 use gpui_kit::{
-    App, Bounds, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::IntoElement, px,
+    App, Bounds, ClickEvent, Context, Entity, FocusHandle, HoverListenerMode, InteractiveElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    Render, ScrollEvent, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::IntoElement, px,
 };
 
 use crate::{
@@ -32,6 +33,7 @@ pub struct CellView {
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
+    cursor: Option<gds::Point>,
     move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
     actions: Vec<Action>,
@@ -57,6 +59,7 @@ impl CellView {
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
             hovered: None,
+            cursor: None,
             move_anchor: None,
             focus_handle: cx.focus_handle(),
             actions: vec![],
@@ -71,6 +74,18 @@ impl CellView {
 
     pub fn get_cell<'a>(&self, cx: &'a App) -> &'a gds::Cell {
         self.library.read(cx).cell(&self.current_cell).unwrap()
+    }
+
+    pub fn cursor(&self) -> Option<gds::Point> {
+        self.cursor
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+
+    pub fn db_unit(&self, cx: &App) -> f64 {
+        self.library.read(cx).db_unit
     }
 
     pub fn tool(&self) -> Tool {
@@ -294,6 +309,20 @@ impl CellView {
         });
     }
 
+    fn update_cursor(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
+        let cursor = self.viewport.get().map(|vp| vp.screen_to_cell(position));
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            cx.notify();
+        }
+    }
+
+    fn mouse_left(&mut self, cx: &mut Context<Self>) {
+        self.cursor = None;
+        self.hovered = None;
+        cx.notify();
+    }
+
     pub fn update_hover(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
         let hovered = self.viewport.get().and_then(|viewport| {
             let point = viewport.screen_to_cell(position);
@@ -353,8 +382,15 @@ impl Render for CellView {
                 } else {
                     this.update_hover(cx, event.position);
                 }
+                this.update_cursor(cx, event.position);
                 if this.move_anchor.is_some() {
                     cx.notify();
+                }
+            }))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|this, inside: &bool, _window, cx| {
+                if !inside {
+                    this.mouse_left(cx);
                 }
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
