@@ -1,4 +1,5 @@
 mod action;
+mod assets;
 mod bottombar;
 mod cell_view;
 mod colors;
@@ -80,7 +81,7 @@ fn main() {
     let lib = read_file(&path).unwrap();
 
     application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::AppAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);

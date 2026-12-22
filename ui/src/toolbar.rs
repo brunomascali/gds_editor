@@ -1,14 +1,18 @@
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
+    Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    assets::IconName,
     component::{
-        ActiveTheme, Selectable, Sizable,
+        ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonVariants},
         toolbar::Toolbar as KitToolbar,
     },
     div, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors};
+use crate::{
+    cell_view::{CellView, SAVE_PATH},
+    colors,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
@@ -32,42 +36,58 @@ impl Toolbar {
         &self,
         id: &'static str,
         label: &'static str,
+        icon: IconName,
+        tooltip: &'static str,
         tool: Tool,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Button {
-        let current = self.cell_view.read(cx).tool();
         let cell_view = self.cell_view.clone();
 
-        Button::new(id)
-            .ghost()
-            .label(label)
-            .selected(current == tool)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cell_view.update(cx, |view, cx| view.set_tool(tool, cx));
-            }))
+        toolbar_button(id, label, icon)
+            .tooltip(tooltip)
+            .selected(self.cell_view.read(cx).tool() == tool)
+            .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| view.set_tool(tool, cx)))
     }
 
     fn action_button(
         &self,
         id: &'static str,
         label: &'static str,
+        icon: IconName,
+        tooltip: impl Into<SharedString>,
         action: fn(&mut CellView, &mut Context<CellView>),
     ) -> Button {
         let cell_view = self.cell_view.clone();
-        Button::new(id)
-            .ghost()
-            .label(label)
+
+        toolbar_button(id, label, icon)
+            .tooltip(tooltip)
             .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| action(view, cx)))
     }
 }
 
+fn toolbar_button(id: &'static str, label: &'static str, icon: IconName) -> Button {
+    Button::new(id).ghost().icon(icon).label(label)
+}
+
+fn divider() -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .w(px(1.))
+        .h(px(18.))
+        .mx(px(6.))
+        .bg(rgb(colors::GRID))
+}
+
 impl Render for Toolbar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let cell_view = self.cell_view.read(cx);
+        let has_selection = cell_view.selected_count() > 0;
+        let can_undo = cell_view.can_undo();
+
         div()
             .bg(rgb(colors::TOOLBAR))
             .border_b_1()
-            .border_color(theme.title_bar_border)
+            .border_color(cx.theme().title_bar_border)
             .flex_shrink_0()
             .h(px(40.))
             .w_full()
@@ -77,14 +97,62 @@ impl Render for Toolbar {
             .child(
                 KitToolbar::new("cell-toolbar")
                     .small()
-                    .child(self.tool_button("tool-select", "Select", Tool::Select, cx))
-                    .child(self.tool_button("tool-move", "Move", Tool::Move, cx))
-                    .child(self.tool_button("tool-draw", "Draw", Tool::Draw, cx))
+                    .child(self.tool_button(
+                        "tool-select",
+                        "Select",
+                        IconName::MousePointer2,
+                        "Select polygons (Shift+click for several)",
+                        Tool::Select,
+                        cx,
+                    ))
+                    .child(self.tool_button(
+                        "tool-move",
+                        "Move",
+                        IconName::Move,
+                        "Move polygons: click to pick up, click to place (Esc cancels)",
+                        Tool::Move,
+                        cx,
+                    ))
                     .child(
-                        self.action_button("delete", "Delete", |view, cx| view.delete_polygon(cx)),
+                        self.tool_button(
+                            "tool-draw",
+                            "Draw",
+                            IconName::VectorPolygon,
+                            "Draw polygons (not available yet)",
+                            Tool::Draw,
+                            cx,
+                        )
+                        .disabled(true),
                     )
-                    .child(self.action_button("undo", "Undo", |view, cx| view.undo(cx)))
-                    .child(self.action_button("save", "Save", |view, cx| view.save(cx))),
+                    .content(divider())
+                    .child(
+                        self.action_button(
+                            "undo",
+                            "Undo",
+                            IconName::Undo2,
+                            "Undo the last edit (Ctrl+Z)",
+                            |view, cx| view.undo(cx),
+                        )
+                        .disabled(!can_undo),
+                    )
+                    .child(
+                        self.action_button(
+                            "delete",
+                            "Delete",
+                            IconName::Trash,
+                            "Delete the selection (Del)",
+                            |view, cx| view.delete_polygon(cx),
+                        )
+                        .disabled(!has_selection),
+                    )
+                    .content(divider())
+                    .child(self.action_button(
+                        "save",
+                        "Save",
+                        IconName::Save,
+                        format!("Save to {SAVE_PATH} (Ctrl+S)"),
+                        |view, cx| view.save(cx),
+                    )),
             )
     }
 }

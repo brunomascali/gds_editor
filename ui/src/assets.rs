@@ -1,0 +1,53 @@
+use std::borrow::Cow;
+
+use gpui_kit::{
+    AssetSource, Result, SharedString,
+    assets::{Assets, icon_assets},
+};
+
+icon_assets!(
+    ToolbarIcons,
+    [MousePointer2, Move, VectorPolygon, Trash, Save]
+);
+
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match ToolbarIcons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut paths = Assets.list(path)?;
+        paths.extend(ToolbarIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::assets::IconName;
+
+    #[test]
+    fn every_icon_used_by_the_app_is_bundled() {
+        for icon in [
+            IconName::MousePointer2,
+            IconName::Move,
+            IconName::VectorPolygon,
+            IconName::Trash,
+            IconName::Undo2,
+            IconName::Save,
+            IconName::Eye,
+            IconName::EyeOff,
+        ] {
+            let path = icon.path();
+            assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
+        }
+    }
+}

@@ -17,6 +17,7 @@ pub struct Overlay {
     pub highlighted_layers: HashSet<i16>,
     pub move_anchor: Option<gds::Point>,
     pub user_unit: f64,
+    pub snap_step: i64,
 }
 
 pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], overlay: &Overlay) {
@@ -25,7 +26,7 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
         .map(|anchor| {
             grid::snap(
                 vp.screen_to_cell(window.mouse_position()) - anchor,
-                grid::step(vp.scale, overlay.user_unit),
+                overlay.snap_step,
             )
         })
         .unwrap_or_default();

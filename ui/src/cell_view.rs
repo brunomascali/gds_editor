@@ -22,6 +22,7 @@ use crate::{
     zoom_controls::zoom_controls,
 };
 
+pub const SAVE_PATH: &str = "./AND2_X1.gds";
 const PAN_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 
@@ -256,7 +257,7 @@ impl CellView {
 
     pub fn save(&self, cx: &mut Context<Self>) {
         let library = self.library.clone().read(cx);
-        let path = Path::new("./AND2_X1.gds");
+        let path = Path::new(SAVE_PATH);
         match gds::write_file(path, library) {
             Ok(_) => println!(
                 "Saving {}",
@@ -316,7 +317,7 @@ impl CellView {
         };
         let position = viewport.screen_to_cell(event.position());
         if self.current_tool == Tool::Move {
-            let step = grid::step(viewport.scale, self.library.read(cx).user_unit);
+            let step = grid::snap_step(self.db_unit(cx));
             self.move_click(cx, position, step, event.modifiers().shift);
             return;
         }
@@ -339,13 +340,7 @@ impl CellView {
         }
     }
 
-    fn move_click(
-        &mut self,
-        cx: &mut Context<Self>,
-        position: gds::Point,
-        step: Option<i64>,
-        shift: bool,
-    ) {
+    fn move_click(&mut self, cx: &mut Context<Self>, position: gds::Point, step: i64, shift: bool) {
         match self.move_anchor.take() {
             None => {
                 let clicked = self.visible_boundary_at(cx, position);
@@ -385,6 +380,10 @@ impl CellView {
         if self.move_anchor.take().is_some() {
             cx.notify();
         }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.is_empty()
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -460,8 +459,10 @@ impl Render for CellView {
                 _ => None,
             },
             user_unit: library.user_unit,
+            snap_step: grid::snap_step(library.db_unit),
         };
         let user_unit = library.user_unit;
+        let snap_step = overlay.snap_step;
 
         div()
             .id("cell-view")
@@ -526,7 +527,7 @@ impl Render for CellView {
                             }
                         };
 
-                        grid::paint(window, bounds, &vp, user_unit);
+                        grid::paint(window, bounds, &vp, user_unit, snap_step);
                         painter::paint_cell(window, &vp, &elements, &overlay);
                         labels::paint(window, cx, bounds, &vp, &elements, &overlay);
                     },

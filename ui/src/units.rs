@@ -1,4 +1,4 @@
-const MICRONS_PER_METER: f64 = 1e6;
+pub const MICRONS_PER_METER: f64 = 1e6;
 const AREA_DECIMALS: usize = 6;
 
 pub fn format_length(length: f64, db_unit: f64) -> String {

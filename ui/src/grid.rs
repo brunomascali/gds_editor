@@ -1,15 +1,24 @@
 use gds::Point;
 use gpui_kit::{Bounds, Pixels, Window, fill, point, px, rgb, size};
 
-use crate::{colors, viewport::Viewport};
+use crate::{colors, units::MICRONS_PER_METER, viewport::Viewport};
 
+const MANUFACTURING_GRID_MICRONS: f64 = 0.0025;
+const MAX_GRID_MULTIPLE: i64 = 1000;
 const MIN_SPACING_PX: f32 = 16.0;
 const DOT_SIZE_PX: f32 = 2.0;
 
-pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, vp: &Viewport, user_unit: f64) {
+pub fn paint(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    vp: &Viewport,
+    user_unit: f64,
+    snap_step: i64,
+) {
     let Some(step) = step(vp.scale, user_unit) else {
         return;
     };
+    let step = step.max(snap_step);
 
     let top_left = vp.screen_to_cell(bounds.origin);
     let bottom_right = vp.screen_to_cell(bounds.bottom_right());
@@ -35,7 +44,7 @@ pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, vp: &Viewport, user_un
     }
 }
 
-pub fn step(scale: f32, user_unit: f64) -> Option<i64> {
+fn step(scale: f32, user_unit: f64) -> Option<i64> {
     if !(scale > 0.0) || !(user_unit > 0.0) {
         return None;
     }
@@ -54,10 +63,15 @@ pub fn step(scale: f32, user_unit: f64) -> Option<i64> {
     }
 }
 
-pub fn snap(p: Point, step: Option<i64>) -> Point {
-    let Some(step) = step.filter(|&s| s > 1) else {
-        return p;
-    };
+pub fn snap_step(db_unit: f64) -> i64 {
+    let grid = MANUFACTURING_GRID_MICRONS / (db_unit * MICRONS_PER_METER);
+    (1..=MAX_GRID_MULTIPLE)
+        .map(|multiple| grid * multiple as f64)
+        .find(|step| *step > 0.5 && (step - step.round()).abs() < 1e-6 * step)
+        .map_or(1, |step| step.round() as i64)
+}
+
+pub fn snap(p: Point, step: i64) -> Point {
     let snap_axis = |v: i32| ((v as f64 / step as f64).round() as i64 * step) as i32;
     Point::new(snap_axis(p.x), snap_axis(p.y))
 }
@@ -89,12 +103,25 @@ mod tests {
 
     #[test]
     fn snap_rounds_each_axis_to_nearest_multiple() {
-        assert_eq!(snap(Point::new(24, -26), Some(10)), Point::new(20, -30));
-        assert_eq!(snap(Point::new(25, 0), Some(50)), Point::new(50, 0));
+        assert_eq!(snap(Point::new(24, -26), 10), Point::new(20, -30));
+        assert_eq!(snap(Point::new(25, 0), 50), Point::new(50, 0));
     }
 
     #[test]
-    fn snap_without_step_is_identity() {
-        assert_eq!(snap(Point::new(7, 3), None), Point::new(7, 3));
+    fn snap_to_one_database_unit_is_identity() {
+        assert_eq!(snap(Point::new(7, 3), 1), Point::new(7, 3));
+    }
+
+    #[test]
+    fn snap_step_is_the_manufacturing_grid_in_database_units() {
+        assert_eq!(snap_step(1e-10), 25);
+        assert_eq!(snap_step(5e-10), 5);
+    }
+
+    #[test]
+    fn snap_step_uses_whole_database_units() {
+        assert_eq!(snap_step(1e-9), 5);
+        assert_eq!(snap_step(5e-9), 1);
+        assert_eq!(snap_step(0.0), 1);
     }
 }
