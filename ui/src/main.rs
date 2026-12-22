@@ -3,6 +3,7 @@ mod bottombar;
 mod cell_view;
 mod colors;
 mod grid;
+mod layers;
 mod painter;
 mod rightmenu;
 mod toolbar;
@@ -66,6 +67,7 @@ fn main() {
     let lib = read_file(&path).unwrap();
 
     application()
+        .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
@@ -91,7 +93,7 @@ fn main() {
                     let bottom_bar = cx.new(|cx| BottomBar::new(cell_view.clone(), cx));
 
                     let layers = cell_view.read(cx).get_cell(cx).layers();
-                    let layer_list = cx.new(|_| LayerList { layers });
+                    let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), layers, cx));
                     let right_menu = cx.new(|_| RightMenu { layer_list });
                     cx.new(|_| Root {
                         toolbar,

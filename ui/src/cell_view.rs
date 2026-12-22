@@ -33,6 +33,8 @@ pub struct CellView {
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
+    hidden_layers: HashSet<i16>,
+    selected_layers: HashSet<i16>,
     cursor: Option<gds::Point>,
     move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
@@ -59,6 +61,8 @@ impl CellView {
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
             hovered: None,
+            hidden_layers: HashSet::new(),
+            selected_layers: HashSet::new(),
             cursor: None,
             move_anchor: None,
             focus_handle: cx.focus_handle(),
@@ -74,6 +78,54 @@ impl CellView {
 
     pub fn get_cell<'a>(&self, cx: &'a App) -> &'a gds::Cell {
         self.library.read(cx).cell(&self.current_cell).unwrap()
+    }
+
+    pub fn is_layer_visible(&self, layer: i16) -> bool {
+        !self.hidden_layers.contains(&layer)
+    }
+
+    pub fn is_layer_selected(&self, layer: i16) -> bool {
+        self.selected_layers.contains(&layer)
+    }
+
+    pub fn select_layer(&mut self, layer: i16, extend: bool, cx: &mut Context<Self>) {
+        let was_selected = self.selected_layers.contains(&layer);
+        let deselect = was_selected && (extend || self.selected_layers.len() == 1);
+        if !extend {
+            self.selected_layers.clear();
+        }
+        if deselect {
+            self.selected_layers.remove(&layer);
+        } else {
+            self.selected_layers.insert(layer);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_layer(&mut self, layer: i16, cx: &mut Context<Self>) {
+        if !self.hidden_layers.remove(&layer) {
+            self.hidden_layers.insert(layer);
+            self.deselect_layer(layer, cx);
+        }
+        cx.notify();
+    }
+
+    fn deselect_layer(&mut self, layer: i16, cx: &App) {
+        let mut selected = std::mem::take(&mut self.selected);
+        let elements = &self.get_cell(cx).elements;
+        selected.retain(|&i| {
+            !matches!(&elements[i], gds::Element::Boundary(boundary) if boundary.layer == layer)
+        });
+        self.selected = selected;
+        self.hovered = None;
+        if self.selected.is_empty() {
+            self.move_anchor = None;
+        }
+    }
+
+    fn visible_boundary_at(&self, cx: &App, point: gds::Point) -> Option<usize> {
+        self.get_cell(cx)
+            .smallest_boundary_at(point, |boundary| self.is_layer_visible(boundary.layer))
     }
 
     pub fn cursor(&self) -> Option<gds::Point> {
@@ -223,7 +275,7 @@ impl CellView {
             self.move_click(cx, position, step, event.modifiers().shift);
             return;
         }
-        let clicked = self.get_cell(cx).smallest_boundary_at(position);
+        let clicked = self.visible_boundary_at(cx, position);
 
         if event.modifiers().shift {
             self.toggle_selected(clicked);
@@ -251,7 +303,7 @@ impl CellView {
     ) {
         match self.move_anchor.take() {
             None => {
-                let clicked = self.get_cell(cx).smallest_boundary_at(position);
+                let clicked = self.visible_boundary_at(cx, position);
                 if shift {
                     self.toggle_selected(clicked);
                 } else {
@@ -330,7 +382,7 @@ impl CellView {
     pub fn update_hover(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
         let hovered = self.viewport.get().and_then(|viewport| {
             let point = viewport.screen_to_cell(position);
-            self.get_cell(cx).smallest_boundary_at(point)
+            self.visible_boundary_at(cx, point)
         });
         if hovered != self.hovered {
             self.hovered = hovered;
@@ -353,6 +405,8 @@ impl Render for CellView {
         let overlay = Overlay {
             selected: self.selected.clone(),
             hovered: self.hovered,
+            hidden_layers: self.hidden_layers.clone(),
+            highlighted_layers: self.selected_layers.clone(),
             move_anchor: match self.tool() {
                 Tool::Move => self.move_anchor,
                 _ => None,

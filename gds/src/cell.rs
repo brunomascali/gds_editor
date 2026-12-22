@@ -33,8 +33,13 @@ impl Cell {
             })
     }
 
-    pub fn smallest_boundary_at(&self, p: Point) -> Option<usize> {
+    pub fn smallest_boundary_at(
+        &self,
+        p: Point,
+        accepts: impl Fn(&Boundary) -> bool,
+    ) -> Option<usize> {
         self.boundaries_at(p)
+            .filter(|(_, boundary)| accepts(boundary))
             .min_by_key(|(_, boundary)| boundary.area())
             .map(|(i, _)| i)
     }
@@ -123,28 +128,55 @@ mod tests {
     #[test]
     fn smallest_boundary_at_prefers_smallest_area() {
         let cell = cell(vec![rect(1, 0, 0, 100, 100), rect(2, 10, 10, 20, 20)]);
-        assert_eq!(cell.smallest_boundary_at(Point::new(15, 15)), Some(1));
-        assert_eq!(cell.smallest_boundary_at(Point::new(50, 50)), Some(0));
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(15, 15), |_| true),
+            Some(1)
+        );
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(50, 50), |_| true),
+            Some(0)
+        );
     }
 
     #[test]
     fn smallest_boundary_at_breaks_ties_by_lowest_index() {
         let cell = cell(vec![rect(1, 0, 0, 10, 10), rect(2, 0, 0, 10, 10)]);
-        assert_eq!(cell.smallest_boundary_at(Point::new(5, 5)), Some(0));
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(5, 5), |_| true),
+            Some(0)
+        );
     }
 
     #[test]
     fn translate_elements_moves_only_given_indices() {
         let mut cell = cell(vec![rect(1, 0, 0, 10, 10), rect(2, 0, 0, 10, 10)]);
         cell.translate_elements([1, 7], Point::new(100, 0));
-        assert_eq!(cell.smallest_boundary_at(Point::new(5, 5)), Some(0));
-        assert_eq!(cell.smallest_boundary_at(Point::new(105, 5)), Some(1));
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(5, 5), |_| true),
+            Some(0)
+        );
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(105, 5), |_| true),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn smallest_boundary_at_skips_rejected_boundaries() {
+        let cell = cell(vec![rect(1, 0, 0, 100, 100), rect(2, 10, 10, 20, 20)]);
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(15, 15), |b| b.layer != 2),
+            Some(0)
+        );
     }
 
     #[test]
     fn smallest_boundary_at_misses_empty_space() {
         let cell = cell(vec![rect(1, 0, 0, 10, 10)]);
-        assert_eq!(cell.smallest_boundary_at(Point::new(50, 50)), None);
+        assert_eq!(
+            cell.smallest_boundary_at(Point::new(50, 50), |_| true),
+            None
+        );
     }
 
     fn text(name: &str) -> Element {

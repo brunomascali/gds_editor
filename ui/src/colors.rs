@@ -1,15 +1,22 @@
 use gpui_kit::{Rgba, rgba};
 
+use crate::layers;
+
 pub const BACKGROUND: u32 = 0x1e1f22;
 pub const TOOLBAR: u32 = 0x2b2d30;
 pub const BOTTOMBAR: u32 = 0x2b2d30;
 pub const RIGHTMENU: u32 = 0x2b2d30;
+pub const LAYER_ROW_HOVER: u32 = 0x242629;
+pub const LAYER_ROW_SELECTED: u32 = 0x3f444b;
+pub const LAYER_ROW_SELECTED_HOVER: u32 = 0x363a40;
+pub const TOGGLE_HOVER: u32 = 0x1b1c1e;
+pub const TOGGLE_ACTIVE: u32 = 0x141516;
 pub const SELECTION: u32 = 0xdfe1e5;
 pub const HOVER: u32 = 0xdfe1e5;
 const HOVER_ALPHA: u32 = 0x99;
 pub const GRID: u32 = 0x3c3f44;
 
-pub const LAYER_COLORS: [u32; 12] = [
+const FALLBACK_LAYER_COLORS: [u32; 12] = [
     0x3b82f6, // blue
     0xef4444, // red
     0x22c55e, // green
@@ -25,10 +32,26 @@ pub const LAYER_COLORS: [u32; 12] = [
 ];
 
 const LAYER_ALPHA: u32 = 0x66;
+const LAYER_HIGHLIGHT_ALPHA: u32 = 0xb3;
 
 pub fn layer_color(layer: i16) -> Rgba {
-    let index = layer.rem_euclid(LAYER_COLORS.len() as i16) as usize;
-    rgba((LAYER_COLORS[index] << 8) | LAYER_ALPHA)
+    layer_rgba(layer, LAYER_ALPHA)
+}
+
+pub fn layer_highlight_color(layer: i16) -> Rgba {
+    layer_rgba(layer, LAYER_HIGHLIGHT_ALPHA)
+}
+
+pub fn layer_outline_color(layer: i16) -> Rgba {
+    layer_rgba(layer, 0xff)
+}
+
+fn layer_rgba(layer: i16, alpha: u32) -> Rgba {
+    let color = layers::color(layer).unwrap_or_else(|| {
+        let index = layer.rem_euclid(FALLBACK_LAYER_COLORS.len() as i16) as usize;
+        FALLBACK_LAYER_COLORS[index]
+    });
+    rgba((color << 8) | alpha)
 }
 
 pub fn hover_color() -> Rgba {
