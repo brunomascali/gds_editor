@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use gpui_kit::{
     ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window,
@@ -18,22 +16,21 @@ const HIDDEN_OPACITY: f32 = 0.45;
 
 pub struct LayerList {
     cell_view: Entity<CellView>,
-    layers: BTreeSet<i16>,
 }
 
 impl LayerList {
-    pub fn new(cell_view: Entity<CellView>, layers: BTreeSet<i16>, cx: &mut Context<Self>) -> Self {
+    pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self { cell_view, layers }
+        Self { cell_view }
     }
 
     fn layer_row(&self, layer: i16, cx: &Context<Self>) -> impl IntoElement + use<> {
         let visible = self.cell_view.read(cx).is_layer_visible(layer);
         let selected = self.cell_view.read(cx).is_layer_selected(layer);
         let hover_color = if selected {
-            colors::LAYER_ROW_SELECTED_HOVER
+            colors::ROW_SELECTED_HOVER
         } else {
-            colors::LAYER_ROW_HOVER
+            colors::ROW_HOVER
         };
         let row_view = self.cell_view.clone();
         let opacity = if visible { 1. } else { HIDDEN_OPACITY };
@@ -46,7 +43,7 @@ impl LayerList {
         div()
             .id(format!("layer_row_{layer}"))
             .cursor_pointer()
-            .when(selected, |row| row.bg(rgb(colors::LAYER_ROW_SELECTED)))
+            .when(selected, |row| row.bg(rgb(colors::ROW_SELECTED)))
             .hover(move |row| row.bg(rgb(hover_color)))
             .on_click(move |event: &ClickEvent, _, cx| {
                 let modifiers = event.modifiers();
@@ -106,6 +103,8 @@ impl LayerList {
 
 impl Render for LayerList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layers = self.cell_view.read(cx).get_cell(cx).layers();
+
         div()
             .id("layer-list")
             .size_full()
@@ -114,6 +113,6 @@ impl Render for LayerList {
             .pb_2()
             .flex()
             .flex_col()
-            .children(self.layers.iter().map(|&layer| self.layer_row(layer, cx)))
+            .children(layers.into_iter().map(|layer| self.layer_row(layer, cx)))
     }
 }

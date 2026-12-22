@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    action::Action,
+    action::{Action, HistoryEntry},
     grid,
     painter::{self, Overlay},
     toolbar::Tool,
@@ -38,7 +38,7 @@ pub struct CellView {
     cursor: Option<gds::Point>,
     move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
-    actions: Vec<Action>,
+    history: Vec<HistoryEntry>,
     extents: Rect,
 
     start_mouse: Option<Point<Pixels>>,
@@ -66,7 +66,7 @@ impl CellView {
             cursor: None,
             move_anchor: None,
             focus_handle: cx.focus_handle(),
-            actions: vec![],
+            history: vec![],
             extents,
             start_mouse: None,
             press_position: None,
@@ -74,6 +74,37 @@ impl CellView {
             current_tool: Tool::Select,
             path: None,
         }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn current_cell(&self) -> &str {
+        &self.current_cell
+    }
+
+    pub fn set_current_cell(&mut self, name: &str, cx: &mut Context<Self>) {
+        if name == self.current_cell || self.library.read(cx).cell(name).is_none() {
+            return;
+        }
+        self.current_cell = name.to_string();
+        self.extents = self.library.read(cx).cell_extents(name);
+        self.viewport.set(None);
+        self.selected.clear();
+        self.selected_layers.clear();
+        self.hovered = None;
+        self.cursor = None;
+        self.move_anchor = None;
+        self.cancel_press();
+        cx.notify();
+    }
+
+    fn record(&mut self, action: Action) {
+        self.history.push(HistoryEntry {
+            cell: self.current_cell.clone(),
+            action,
+        });
     }
 
     pub fn get_cell<'a>(&self, cx: &'a App) -> &'a gds::Cell {
@@ -163,22 +194,25 @@ impl CellView {
         let mut indices: Vec<usize> = self.selected.drain().collect();
         indices.sort_unstable_by(|a, b| b.cmp(a));
 
-        self.library.update(cx, |library, cx| {
-            let Some(cell) = library.cell_mut(&self.current_cell) else {
-                return;
+        let action = self.library.update(cx, |library, cx| {
+            let cell = library.cell_mut(&self.current_cell)?;
+            let action = match indices.as_slice() {
+                [] => return None,
+                &[index] => Action::DeleteElement {
+                    index,
+                    element: cell.remove_element(index),
+                },
+                _ => Action::DeleteElements {
+                    elements: cell.remove_elements(indices.iter().copied()),
+                    indices,
+                },
             };
-
-            if indices.len() == 1 {
-                let index = *indices.first().unwrap();
-                let element = cell.remove_element(index);
-                self.actions.push(Action::DeleteElement { index, element });
-            } else if indices.len() > 1 {
-                let elements = cell.remove_elements(indices.clone());
-                self.actions
-                    .push(Action::DeleteElements { indices, elements });
-            }
             cx.notify();
+            Some(action)
         });
+        if let Some(action) = action {
+            self.record(action);
+        }
     }
 
     pub fn move_around(&mut self, cx: &mut Context<Self>, event: &MouseMoveEvent) {
@@ -329,7 +363,7 @@ impl CellView {
                             cx.notify();
                         }
                     });
-                    self.actions.push(Action::MoveElements { indices, offset });
+                    self.record(Action::MoveElements { indices, offset });
                 }
             }
         }
@@ -343,13 +377,16 @@ impl CellView {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(action) = self.actions.pop() else {
+        let Some(HistoryEntry { cell, action }) = self.history.pop() else {
             return;
         };
+        self.set_current_cell(&cell, cx);
         self.selected.clear();
 
         self.library.update(cx, |library, cx| {
-            let cell = library.cell_mut("AND2_X1").unwrap();
+            let Some(cell) = library.cell_mut(&cell) else {
+                return;
+            };
             match action {
                 Action::DeleteElement { index, element } => {
                     cell.add_element(index, element);
@@ -399,7 +436,7 @@ impl Render for CellView {
     ) -> impl IntoElement {
         let library = self.library.read(cx);
         let extents = self.extents.clone();
-        let elements = library.cell("AND2_X1").unwrap().elements.clone();
+        let elements = self.get_cell(cx).elements.clone();
         let viewport = self.viewport.clone();
         let canvas_bounds = self.canvas_bounds.clone();
         let overlay = Overlay {

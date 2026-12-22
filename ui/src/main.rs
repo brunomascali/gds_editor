@@ -4,6 +4,7 @@ mod cell_view;
 mod colors;
 mod grid;
 mod layers;
+mod leftmenu;
 mod painter;
 mod rightmenu;
 mod toolbar;
@@ -20,6 +21,8 @@ use gpui_kit::{
 
 use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
 
+use crate::leftmenu::LeftMenu;
+use crate::leftmenu::cell_selector::CellSelector;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
 use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
@@ -27,6 +30,7 @@ use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
 struct Root {
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
+    left_menu: Entity<LeftMenu>,
     right_menu: Entity<RightMenu>,
     bottom_bar: Entity<BottomBar>,
 }
@@ -42,6 +46,12 @@ impl Render for Root {
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("main-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(200.))
+                                .size_range(px(140.)..px(480.))
+                                .child(self.left_menu.clone()),
+                        )
                         .child(
                             resizable_panel().child(
                                 div()
@@ -63,7 +73,7 @@ impl Render for Root {
 }
 
 fn main() {
-    let path = PathBuf::from("testdata/AND2_X1.gds");
+    let path = PathBuf::from("testdata/stdcells.gds");
     let lib = read_file(&path).unwrap();
 
     application()
@@ -79,11 +89,11 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                |_, cx| {
+                |window, cx| {
                     let library = cx.new(|_| lib);
 
                     let cell_view = cx.new(|cx| {
-                        let mut cell_view = CellView::new(library, cx);
+                        let mut cell_view = CellView::new(library.clone(), cx);
                         cell_view.set_path(path);
                         cell_view
                     });
@@ -92,12 +102,16 @@ fn main() {
 
                     let bottom_bar = cx.new(|cx| BottomBar::new(cell_view.clone(), cx));
 
-                    let layers = cell_view.read(cx).get_cell(cx).layers();
-                    let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), layers, cx));
+                    let cell_selector =
+                        cx.new(|cx| CellSelector::new(&library, cell_view.clone(), window, cx));
+                    let left_menu = cx.new(|_| LeftMenu { cell_selector });
+
+                    let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));
                     let right_menu = cx.new(|_| RightMenu { layer_list });
                     cx.new(|_| Root {
                         toolbar,
                         cell_view,
+                        left_menu,
                         right_menu,
                         bottom_bar,
                     })

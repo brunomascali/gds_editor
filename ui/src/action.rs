@@ -1,5 +1,10 @@
 use gds::{Element, Point};
 
+pub struct HistoryEntry {
+    pub cell: String,
+    pub action: Action,
+}
+
 pub enum Action {
     DeleteElement {
         index: usize,
