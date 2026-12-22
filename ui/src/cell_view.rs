@@ -299,6 +299,12 @@ impl CellView {
         cx.notify();
     }
 
+    fn start_pan(&mut self, position: Point<Pixels>) {
+        self.press_position = Some(position);
+        self.start_mouse = Some(position);
+        self.panning = true;
+    }
+
     pub fn cancel_press(&mut self) {
         self.press_position = None;
         self.start_mouse = None;
@@ -477,6 +483,16 @@ impl Render for CellView {
                     this.panning = false;
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
+                    this.start_pan(event.position)
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _, _window, _cx| this.cancel_press()),
+            )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 if std::mem::take(&mut this.panning) {
                     return;
@@ -484,7 +500,7 @@ impl Render for CellView {
                 this.handle_click(cx, event, window)
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if event.dragging() {
+                if event.dragging() || event.pressed_button == Some(MouseButton::Middle) {
                     this.move_around(cx, event);
                 } else {
                     this.update_hover(cx, event.position);
