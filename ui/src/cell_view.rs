@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use crate::{
     action::{Action, HistoryEntry},
-    grid,
+    grid, labels,
     painter::{self, Overlay},
     toolbar::Tool,
     viewport::Viewport,
@@ -513,7 +513,7 @@ impl Render for CellView {
             .child(
                 canvas(
                     |bounds, _, _| bounds,
-                    move |_, bounds, window, _| {
+                    move |_, bounds, window, cx| {
                         canvas_bounds.set(bounds);
                         let vp = match viewport.get() {
                             Some(vp) => vp,
@@ -528,6 +528,7 @@ impl Render for CellView {
 
                         grid::paint(window, bounds, &vp, user_unit);
                         painter::paint_cell(window, &vp, &elements, &overlay);
+                        labels::paint(window, cx, bounds, &vp, &elements, &overlay);
                     },
                 )
                 .size_full(),

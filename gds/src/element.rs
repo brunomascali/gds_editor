@@ -24,18 +24,22 @@ pub struct Path {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
+    pub layer: i16,
     pub text: String,
     pub position: Point,
     pub text_type: i16,
+    pub presentation: u16,
     pub magnification: f64,
 }
 
 impl Default for Text {
     fn default() -> Self {
         Self {
+            layer: 0,
             text: String::new(),
             position: Point::default(),
             text_type: 0,
+            presentation: 0,
             magnification: 1.0,
         }
     }
@@ -139,6 +143,18 @@ impl SRef {
 }
 
 impl Text {
+    pub fn anchor(&self) -> (f32, f32) {
+        let fraction = |bits: u16| match bits & 0b11 {
+            0 => 0.,
+            1 => 0.5,
+            _ => 1.,
+        };
+        (
+            fraction(self.presentation),
+            fraction(self.presentation >> 2),
+        )
+    }
+
     pub fn translate(&mut self, offset: Point) {
         self.position = self.position + offset;
     }
@@ -153,6 +169,21 @@ mod tests {
             coordinates: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn text_anchor_follows_presentation() {
+        let anchor = |presentation| {
+            Text {
+                presentation,
+                ..Default::default()
+            }
+            .anchor()
+        };
+        assert_eq!(anchor(0b0000), (0., 0.));
+        assert_eq!(anchor(0b0101), (0.5, 0.5));
+        assert_eq!(anchor(0b0100), (0., 0.5));
+        assert_eq!(anchor(0b1010), (1., 1.));
     }
 
     #[test]

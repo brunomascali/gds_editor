@@ -56,8 +56,11 @@ fn element_records(element: &Element, out: &mut Vec<Record>) {
         }
         Element::Text(t) => {
             out.push(Record::TEXT);
-            out.push(Record::LAYER(0));
+            out.push(Record::LAYER(t.layer));
             out.push(Record::TEXTTYPE(t.text_type));
+            if t.presentation != 0 {
+                out.push(Record::PRESENTATION(t.presentation));
+            }
             if t.magnification != 1.0 {
                 out.push(Record::STRANS(0));
                 out.push(Record::MAG(t.magnification));

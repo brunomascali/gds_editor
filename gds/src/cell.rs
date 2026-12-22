@@ -18,7 +18,8 @@ impl Cell {
             .filter_map(|element| match element {
                 Element::Boundary(boundary) => Some(boundary.layer),
                 Element::Path(path) => Some(path.layer),
-                Element::SRef(_) | Element::Text(_) => None,
+                Element::Text(text) => Some(text.layer),
+                Element::SRef(_) => None,
             })
             .collect()
     }

@@ -46,6 +46,7 @@ fn freepdk45(layer: i16) -> Option<(&'static str, u32)> {
         27 => ("metal9", 0xffe6bf),
         28 => ("via9", 0x0000ff),
         29 => ("metal10", 0xff8000),
+        63 => ("IP", 0xddff00),
         235 => ("outline", 0xffffff),
         239 => ("comment", 0x9900e6),
         _ => return None,

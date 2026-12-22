@@ -80,20 +80,17 @@ impl Builder {
                     .elements
                     .push(element);
             }
-            Record::LAYER(value) => {
-                if let Some(Element::Boundary(element::Boundary { layer, .. })) =
-                    self.element.as_mut()
-                {
-                    *layer = value;
-                }
-            }
-            Record::DATATYPE(value) => {
-                if let Some(Element::Boundary(element::Boundary { datatype, .. })) =
-                    self.element.as_mut()
-                {
-                    *datatype = value;
-                }
-            }
+            Record::LAYER(value) => match self.element.as_mut() {
+                Some(Element::Boundary(element::Boundary { layer, .. }))
+                | Some(Element::Path(element::Path { layer, .. }))
+                | Some(Element::Text(element::Text { layer, .. })) => *layer = value,
+                _ => {}
+            },
+            Record::DATATYPE(value) => match self.element.as_mut() {
+                Some(Element::Boundary(element::Boundary { datatype, .. }))
+                | Some(Element::Path(element::Path { datatype, .. })) => *datatype = value,
+                _ => {}
+            },
             Record::XY(points) => match self.element.as_mut() {
                 Some(Element::Boundary(element::Boundary { coordinates, .. }))
                 | Some(Element::Path(element::Path { coordinates, .. })) => {
@@ -141,7 +138,14 @@ impl Builder {
                     *magnification = value;
                 }
             }
-            Record::PRESENTATION(_) | Record::STRANS(_) => {}
+            Record::PRESENTATION(value) => {
+                if let Some(Element::Text(element::Text { presentation, .. })) =
+                    self.element.as_mut()
+                {
+                    *presentation = value;
+                }
+            }
+            Record::STRANS(_) => {}
             Record::PROPATTR(_) | Record::PROPVALUE(_) => {}
         }
         Ok(())

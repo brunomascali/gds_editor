@@ -3,6 +3,7 @@ mod bottombar;
 mod cell_view;
 mod colors;
 mod grid;
+mod labels;
 mod layers;
 mod leftmenu;
 mod painter;

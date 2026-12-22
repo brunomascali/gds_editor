@@ -26,8 +26,8 @@ fn sample_library() -> Library {
                 name: "TOP".into(),
                 elements: vec![
                     Element::Path(Path {
-                        layer: 0,
-                        datatype: 0,
+                        layer: 9,
+                        datatype: 2,
                         path_type: PathType::Round,
                         width: 20,
                         coordinates: vec![Point::new(0, 0), Point::new(50, -50)],
@@ -37,9 +37,11 @@ fn sample_library() -> Library {
                         position: Point::new(200, 300),
                     }),
                     Element::Text(Text {
+                        layer: 11,
                         text: "OUT".into(),
                         position: Point::new(10, 20),
                         text_type: 0,
+                        presentation: 0b0101,
                         magnification: 2.0,
                     }),
                 ],
