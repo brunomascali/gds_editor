@@ -8,6 +8,7 @@ mod leftmenu;
 mod painter;
 mod rightmenu;
 mod toolbar;
+mod units;
 mod viewport;
 mod zoom_controls;
 
@@ -23,6 +24,7 @@ use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
 
 use crate::leftmenu::LeftMenu;
 use crate::leftmenu::cell_selector::CellSelector;
+use crate::leftmenu::properties::Properties;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
 use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
@@ -104,7 +106,11 @@ fn main() {
 
                     let cell_selector =
                         cx.new(|cx| CellSelector::new(&library, cell_view.clone(), window, cx));
-                    let left_menu = cx.new(|_| LeftMenu { cell_selector });
+                    let properties = cx.new(|cx| Properties::new(cell_view.clone(), cx));
+                    let left_menu = cx.new(|_| LeftMenu {
+                        cell_selector,
+                        properties,
+                    });
 
                     let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));
                     let right_menu = cx.new(|_| RightMenu { layer_list });

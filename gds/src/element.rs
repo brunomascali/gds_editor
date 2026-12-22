@@ -74,7 +74,7 @@ impl Boundary {
         inside
     }
 
-    pub fn area(&self) -> i32 {
+    pub fn area(&self) -> i64 {
         let pts = &self.coordinates;
         if pts.len() < 3 {
             return 0;
@@ -86,7 +86,24 @@ impl Boundary {
             let b = pts[(i + 1) % pts.len()];
             twice_area += a.x as i128 * b.y as i128 - b.x as i128 * a.y as i128;
         }
-        twice_area.abs() as i32 / 2
+        (twice_area.abs() / 2) as i64
+    }
+
+    pub fn perimeter(&self) -> f64 {
+        let pts = &self.coordinates;
+        (0..pts.len())
+            .map(|i| {
+                let a = pts[i];
+                let b = pts[(i + 1) % pts.len()];
+                (b.x as f64 - a.x as f64).hypot(b.y as f64 - a.y as f64)
+            })
+            .sum()
+    }
+
+    pub fn lower_left(&self) -> Option<Point> {
+        let x = self.coordinates.iter().map(|p| p.x).min()?;
+        let y = self.coordinates.iter().map(|p| p.y).min()?;
+        Some(Point::new(x, y))
     }
 
     pub fn translate(&mut self, offset: Point) {
@@ -130,6 +147,31 @@ impl Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boundary(points: &[(i32, i32)]) -> Boundary {
+        Boundary {
+            coordinates: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn measurements_of_an_l_shape() {
+        let open = boundary(&[(5, -2), (15, -2), (15, 3), (10, 3), (10, 8), (5, 8)]);
+        let mut closed = open.clone();
+        closed.coordinates.push(Point::new(5, -2));
+        for shape in [open, closed] {
+            assert_eq!(shape.area(), 75);
+            assert_eq!(shape.perimeter(), 40.);
+            assert_eq!(shape.lower_left(), Some(Point::new(5, -2)));
+        }
+    }
+
+    #[test]
+    fn area_does_not_overflow_for_large_shapes() {
+        let shape = boundary(&[(0, 0), (100_000, 0), (100_000, 100_000), (0, 100_000)]);
+        assert_eq!(shape.area(), 10_000_000_000);
+    }
 
     #[test]
     fn translate_boundary_moves_every_coordinate() {

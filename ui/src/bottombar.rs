@@ -4,9 +4,7 @@ use gpui_kit::{
     div, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors, toolbar::Tool};
-
-const MICRONS_PER_METER: f64 = 1e6;
+use crate::{cell_view::CellView, colors, toolbar::Tool, units::format_length};
 
 pub struct BottomBar {
     cell_view: Entity<CellView>,
@@ -55,20 +53,14 @@ fn status_text(
     zoom_percent: f32,
 ) -> String {
     let position = match cursor {
-        Some(p) => format_position(p, db_unit),
+        Some(p) => format!(
+            "X: {} Y: {}",
+            format_length(p.x as f64, db_unit),
+            format_length(p.y as f64, db_unit),
+        ),
         None => "X: - Y: -".to_string(),
     };
     format!("{position} | Tool: {tool:?} | {selected} selected | Zoom {zoom_percent:.0}%")
-}
-
-fn format_position(p: Point, db_unit: f64) -> String {
-    let microns = db_unit * MICRONS_PER_METER;
-    let decimals = (-microns.log10() - 1e-6).ceil().clamp(0., 9.) as usize;
-    format!(
-        "X: {:.decimals$} µm Y: {:.decimals$} µm",
-        p.x as f64 * microns,
-        p.y as f64 * microns,
-    )
 }
 
 #[cfg(test)]
@@ -80,14 +72,6 @@ mod tests {
         assert_eq!(
             status_text(Some(Point::new(12345, -500)), 1e-10, Tool::Move, 3, 125.),
             "X: 1.2345 µm Y: -0.0500 µm | Tool: Move | 3 selected | Zoom 125%"
-        );
-    }
-
-    #[test]
-    fn position_decimals_follow_database_unit() {
-        assert_eq!(
-            format_position(Point::new(12345, -500), 1e-9),
-            "X: 12.345 µm Y: -0.500 µm"
         );
     }
 

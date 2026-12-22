@@ -163,6 +163,17 @@ impl CellView {
         self.cursor
     }
 
+    pub fn selected_boundary<'a>(&self, cx: &'a App) -> Option<&'a gds::Boundary> {
+        if self.selected.len() != 1 {
+            return None;
+        }
+        let index = *self.selected.iter().next()?;
+        match self.get_cell(cx).elements.get(index)? {
+            gds::Element::Boundary(boundary) => Some(boundary),
+            _ => None,
+        }
+    }
+
     pub fn selected_count(&self) -> usize {
         self.selected.len()
     }
