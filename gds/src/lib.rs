@@ -12,17 +12,18 @@ mod path_type;
 mod point;
 mod reader;
 mod record;
+mod space;
 mod units;
 mod width;
 
 pub use cell::Cell;
-pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, Scan};
+pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan};
 pub use edge::{Direction, Edge, Orientation};
 pub use element::{Boundary, Element, Path, SRef, Text};
 pub use library::{Library, Rect};
 pub use path_type::PathType;
 pub use point::Point;
-pub use units::{IntoDbUnits, Nm, Um};
+pub use units::{DbUnits, IntoDbUnits, Length, Nm, Um};
 
 pub fn parse(bytes: &[u8]) -> io::Result<Library> {
     builder::build(reader::Reader::new(bytes)).map_err(io::Error::other)

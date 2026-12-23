@@ -1,0 +1,204 @@
+use std::collections::HashSet;
+
+use gds::{Cell, DbUnits, EdgeRelation, Relation, RelationScanner, Rule, RuleFile};
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum DrcStatus {
+    #[default]
+    NotRun,
+    Outdated,
+    Failed(String),
+    Finished(Vec<RuleResult>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuleResult {
+    pub name: String,
+    pub violations: Vec<EdgeRelation>,
+    pub skipped: usize,
+}
+
+impl DrcStatus {
+    pub fn run(cell: &Cell, rules_path: &str, db_unit: f64) -> Self {
+        match RuleFile::read(rules_path) {
+            Ok(file) => {
+                println!("Running DRC on {}", cell.name);
+                let results = file
+                    .rules(db_unit)
+                    .iter()
+                    .map(|rule| check_rule(cell, rule, db_unit))
+                    .collect();
+                let status = Self::Finished(results);
+                println!("DRC finished with {} violations", status.violation_count());
+                status
+            }
+            Err(error) => {
+                println!("Error reading {rules_path}: {error}");
+                Self::Failed(format!("Could not read {rules_path}: {error}"))
+            }
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        if matches!(self, Self::Finished(_)) {
+            *self = Self::Outdated;
+        }
+    }
+
+    pub fn results(&self) -> &[RuleResult] {
+        match self {
+            Self::Finished(results) => results,
+            _ => &[],
+        }
+    }
+
+    pub fn violation_count(&self) -> usize {
+        self.results()
+            .iter()
+            .map(|result| result.violations.len())
+            .sum()
+    }
+
+    pub fn has_skipped(&self) -> bool {
+        self.results().iter().any(|result| result.skipped > 0)
+    }
+
+    pub fn visible_violations(&self, hidden_rules: &HashSet<String>) -> Vec<EdgeRelation> {
+        self.results()
+            .iter()
+            .filter(|result| !hidden_rules.contains(&result.name))
+            .flat_map(|result| result.violations.iter().copied())
+            .collect()
+    }
+}
+
+fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
+    let scanner = RelationScanner::new(cell, DbUnits(rule.value), db_unit);
+    let (relations, unsupported): (Vec<_>, _) = match rule.relation {
+        Relation::Width => {
+            let scan = scanner.widths(rule.layers.0);
+            let relations = scan
+                .relations
+                .into_iter()
+                .map(|(index, width)| (index.to_string(), width))
+                .collect();
+            (relations, scan.unsupported)
+        }
+        Relation::Space => {
+            let scan = scanner.spaces(rule.layers.0, rule.layers.1);
+            let relations = scan
+                .relations
+                .into_iter()
+                .map(|((first, second), space)| (format!("{first} - {second}"), space))
+                .collect();
+            (relations, scan.unsupported)
+        }
+    };
+
+    let mut violations = vec![];
+    for (elements, relation) in &relations {
+        println!("Checking {}({elements}) = {relation:?}", rule.name);
+        if !rule.check(relation) {
+            violations.push(*relation);
+            println!(
+                "{} failed on element {elements}: {}",
+                rule.name, relation.distance
+            );
+        }
+    }
+    if !unsupported.is_empty() {
+        println!(
+            "{} skipped elements with diagonal edges: {unsupported:?}",
+            rule.name
+        );
+    }
+
+    RuleResult {
+        name: rule.name.clone(),
+        violations,
+        skipped: unsupported.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gds::{Boundary, Element, Point};
+
+    fn polygon(points: &[(i32, i32)]) -> Element {
+        Element::Boundary(Boundary {
+            layer: 9,
+            coordinates: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            ..Default::default()
+        })
+    }
+
+    fn status() -> DrcStatus {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements: vec![
+                polygon(&[(0, 0), (40, 0), (40, 200), (0, 200)]),
+                polygon(&[(70, 0), (170, 0), (170, 200), (70, 200)]),
+                polygon(&[(1000, 0), (1100, 0), (1000, 100)]),
+            ],
+        };
+        let rules = [
+            Rule::width("W", 9, DbUnits(50), 1e-9),
+            Rule::space("S", 9, 9, DbUnits(50), 1e-9),
+        ];
+        DrcStatus::Finished(
+            rules
+                .iter()
+                .map(|rule| check_rule(&cell, rule, 1e-9))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn violations_are_grouped_by_rule() {
+        let status = status();
+        let found: Vec<_> = status
+            .results()
+            .iter()
+            .map(|result| {
+                let distances: Vec<_> = result.violations.iter().map(|v| v.distance).collect();
+                (result.name.as_str(), distances, result.skipped)
+            })
+            .collect();
+        assert_eq!(found, [("W", vec![40], 1), ("S", vec![30], 1)]);
+        assert_eq!(status.violation_count(), 2);
+        assert!(status.has_skipped());
+    }
+
+    #[test]
+    fn hidden_rules_are_not_highlighted() {
+        let distances = |hidden: &[&str]| -> Vec<i32> {
+            let hidden = hidden.iter().map(|name| name.to_string()).collect();
+            status()
+                .visible_violations(&hidden)
+                .iter()
+                .map(|violation| violation.distance)
+                .collect()
+        };
+        assert_eq!(distances(&[]), [40, 30]);
+        assert_eq!(distances(&["W"]), [30]);
+        assert!(distances(&["W", "S"]).is_empty());
+    }
+
+    #[test]
+    fn editing_only_invalidates_finished_results() {
+        let mut finished = status();
+        finished.invalidate();
+        assert_eq!(finished, DrcStatus::Outdated);
+
+        let mut not_run = DrcStatus::NotRun;
+        not_run.invalidate();
+        assert_eq!(not_run, DrcStatus::NotRun);
+    }
+
+    #[test]
+    fn an_unreadable_rules_file_fails() {
+        let status = DrcStatus::run(&Cell::default(), "does-not-exist.toml", 1e-9);
+        assert!(matches!(status, DrcStatus::Failed(_)));
+    }
+}

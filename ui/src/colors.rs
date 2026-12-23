@@ -15,6 +15,10 @@ pub const TOGGLE_ACTIVE: u32 = 0x141516;
 pub const SELECTION: u32 = 0xdfe1e5;
 pub const HOVER: u32 = 0xdfe1e5;
 const HOVER_ALPHA: u32 = 0x99;
+pub const DRC_PASSED: u32 = 0x4ade80;
+pub const DRC_FAILED: u32 = 0xf87171;
+const VIOLATION: u32 = 0xff0000;
+const VIOLATION_ALPHA: u32 = 0x80;
 pub const GRID: u32 = 0x3c3f44;
 
 const FALLBACK_LAYER_COLORS: [u32; 12] = [
@@ -53,6 +57,14 @@ fn layer_rgba(layer: i16, alpha: u32) -> Rgba {
         FALLBACK_LAYER_COLORS[index]
     });
     rgba((color << 8) | alpha)
+}
+
+pub fn violation_color() -> Rgba {
+    rgba((VIOLATION << 8) | VIOLATION_ALPHA)
+}
+
+pub fn violation_outline_color() -> Rgba {
+    rgba((VIOLATION << 8) | 0xff)
 }
 
 pub fn hover_color() -> Rgba {

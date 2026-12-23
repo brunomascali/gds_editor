@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use gds::Element;
+use gds::{EdgeRelation, Element};
 use gpui_kit::{PathBuilder, Pixels, Point, Window, px, rgb};
 
 use crate::{colors, grid, layers, viewport::Viewport};
@@ -8,6 +8,7 @@ use crate::{colors, grid, layers, viewport::Viewport};
 const SELECTION_WIDTH_PX: f32 = 2.0;
 const HOVER_WIDTH_PX: f32 = 1.5;
 const LAYER_OUTLINE_WIDTH_PX: f32 = 1.5;
+const VIOLATION_OUTLINE_WIDTH_PX: f32 = 1.5;
 
 #[derive(Debug, Clone, Default)]
 pub struct Overlay {
@@ -107,6 +108,24 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
         && let Ok(path) = selection.build()
     {
         window.paint_path(path, rgb(colors::SELECTION));
+    }
+}
+
+pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRelation]) {
+    for violation in violations {
+        let corners = violation.region().map(|p| vp.cell_to_screen(p));
+        for (mut path, color) in [
+            (PathBuilder::fill(), colors::violation_color()),
+            (
+                PathBuilder::stroke(px(VIOLATION_OUTLINE_WIDTH_PX)),
+                colors::violation_outline_color(),
+            ),
+        ] {
+            trace(&mut path, corners);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
     }
 }
 

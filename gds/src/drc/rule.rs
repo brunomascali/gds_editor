@@ -24,6 +24,21 @@ impl Rule {
         }
     }
 
+    pub fn space(
+        name: impl Into<String>,
+        first_layer: i16,
+        second_layer: i16,
+        value: impl IntoDbUnits,
+        db_unit: f64,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relation: Relation::Space,
+            layers: (first_layer, second_layer),
+            value: value.into_db_units(db_unit),
+        }
+    }
+
     pub fn check(&self, relation: &EdgeRelation) -> bool {
         !self.applies_to(relation) || relation.distance >= self.value
     }
@@ -67,6 +82,27 @@ mod tests {
         assert_eq!(rule.layers, (9, 9));
         assert_eq!(rule.value, 500);
         assert_eq!(rule, Rule::width("POLY.W", 9, Nm(50.), DB_UNIT));
+    }
+
+    #[test]
+    fn space_rule_checks_spaces_between_its_layers_only() {
+        let rule = Rule::space("POLY.5", 9, 1, Um(0.05), DB_UNIT);
+        assert_eq!(rule.relation, Relation::Space);
+        assert_eq!(rule.layers, (9, 1));
+        assert_eq!(rule.value, 500);
+
+        let space = |distance, layers: (i16, i16)| {
+            EdgeRelation::new(
+                Edge::from_vertices(Point::new(0, 0), Point::new(0, 100), layers.0),
+                Edge::from_vertices(Point::new(distance, 100), Point::new(distance, 0), layers.1),
+                Relation::Space,
+            )
+        };
+        assert!(!rule.check(&space(499, (9, 1))));
+        assert!(!rule.check(&space(499, (1, 9))));
+        assert!(rule.check(&space(500, (9, 1))));
+        assert!(rule.check(&space(499, (9, 9))));
+        assert!(rule.check(&width(499, (9, 1))));
     }
 
     #[test]

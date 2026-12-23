@@ -1,0 +1,156 @@
+use gpui_kit::{
+    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
+    prelude::FluentBuilder, px, rgb,
+};
+
+use crate::{
+    cell_view::CellView,
+    colors,
+    drc::{DrcStatus, RuleResult},
+    visibility_toggle::visibility_toggle,
+};
+
+const HIDDEN_OPACITY: f32 = 0.45;
+
+pub struct DrcPanel {
+    cell_view: Entity<CellView>,
+}
+
+impl DrcPanel {
+    pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
+        Self { cell_view }
+    }
+
+    fn rule_row(
+        &self,
+        index: usize,
+        result: &RuleResult,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let visible = self.cell_view.read(cx).is_rule_visible(&result.name);
+        let opacity = if visible { 1. } else { HIDDEN_OPACITY };
+        let count = result.violations.len();
+        let cell_view = self.cell_view.clone();
+        let name = result.name.clone();
+
+        div()
+            .w_full()
+            .h(px(28.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .opacity(opacity)
+                    .text_color(rgb(colors::SELECTION))
+                    .child(result.name.clone()),
+            )
+            .child(
+                div()
+                    .opacity(opacity)
+                    .text_color(cx.theme().muted_foreground)
+                    .when(count > 0, |label| label.text_color(rgb(colors::DRC_FAILED)))
+                    .child(count.to_string()),
+            )
+            .child(
+                visibility_toggle(format!("toggle_rule_visibility_{index}"), visible, cx)
+                    .tooltip(if visible {
+                        "Hide violations"
+                    } else {
+                        "Show violations"
+                    })
+                    .on_click(move |_, _, cx| {
+                        cell_view.update(cx, |view, cx| view.toggle_rule(&name, cx))
+                    }),
+            )
+    }
+}
+
+impl Render for DrcPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = self.cell_view.read(cx).drc_status();
+        let color = match status {
+            DrcStatus::NotRun | DrcStatus::Outdated => cx.theme().muted_foreground,
+            DrcStatus::Failed(_) => rgb(colors::DRC_FAILED).into(),
+            DrcStatus::Finished(_) if status.violation_count() > 0 => {
+                rgb(colors::DRC_FAILED).into()
+            }
+            DrcStatus::Finished(_) if status.has_skipped() => cx.theme().muted_foreground,
+            DrcStatus::Finished(_) => rgb(colors::DRC_PASSED).into(),
+        };
+
+        div()
+            .id("drc-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .px_4()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .text_size(px(13.))
+            .child(
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .pb_2()
+                    .text_color(color)
+                    .child(status_label(status)),
+            )
+            .children(
+                status
+                    .results()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, result)| self.rule_row(index, result, cx)),
+            )
+    }
+}
+
+fn status_label(status: &DrcStatus) -> String {
+    let label = match status {
+        DrcStatus::NotRun => "Not run".to_string(),
+        DrcStatus::Outdated => "Layout changed, run DRC again".to_string(),
+        DrcStatus::Failed(error) => error.clone(),
+        DrcStatus::Finished(results) if results.is_empty() => "No rules to check".to_string(),
+        DrcStatus::Finished(_) => match status.violation_count() {
+            0 => "Passed".to_string(),
+            1 => "1 violation".to_string(),
+            count => format!("{count} violations"),
+        },
+    };
+    if status.has_skipped() {
+        format!("{label}, some polygons skipped")
+    } else {
+        label
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finished(skipped: usize) -> DrcStatus {
+        DrcStatus::Finished(vec![RuleResult {
+            name: "POLY.1".into(),
+            violations: vec![],
+            skipped,
+        }])
+    }
+
+    #[test]
+    fn labels_describe_the_status() {
+        assert_eq!(status_label(&DrcStatus::NotRun), "Not run");
+        assert_eq!(
+            status_label(&DrcStatus::Finished(vec![])),
+            "No rules to check"
+        );
+        assert_eq!(status_label(&finished(0)), "Passed");
+        assert_eq!(status_label(&finished(2)), "Passed, some polygons skipped");
+    }
+}

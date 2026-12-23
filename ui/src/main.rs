@@ -3,6 +3,7 @@ mod assets;
 mod bottombar;
 mod cell_view;
 mod colors;
+mod drc;
 mod grid;
 mod labels;
 mod layers;
@@ -12,6 +13,7 @@ mod rightmenu;
 mod toolbar;
 mod units;
 mod viewport;
+mod visibility_toggle;
 mod zoom_controls;
 
 use std::path::PathBuf;
@@ -26,6 +28,7 @@ use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
 
 use crate::leftmenu::LeftMenu;
 use crate::leftmenu::cell_selector::CellSelector;
+use crate::leftmenu::drc_panel::DrcPanel;
 use crate::leftmenu::properties::Properties;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
@@ -109,9 +112,11 @@ fn main() {
                     let cell_selector =
                         cx.new(|cx| CellSelector::new(&library, cell_view.clone(), window, cx));
                     let properties = cx.new(|cx| Properties::new(cell_view.clone(), cx));
+                    let drc_panel = cx.new(|cx| DrcPanel::new(cell_view.clone(), cx));
                     let left_menu = cx.new(|_| LeftMenu {
                         cell_selector,
                         properties,
+                        drc_panel,
                     });
 
                     let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));

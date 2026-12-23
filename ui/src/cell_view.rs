@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gds::{Library, Rect, RelationScanner, Rule, Um};
+use gds::{Library, Rect};
 use gpui_kit::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, HoverListenerMode, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use crate::{
     action::{Action, HistoryEntry},
+    drc::DrcStatus,
     grid, labels,
     painter::{self, Overlay},
     toolbar::Tool,
@@ -23,6 +24,7 @@ use crate::{
 };
 
 pub const SAVE_PATH: &str = "./AND2_X1.gds";
+const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
 const PAN_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 
@@ -41,6 +43,8 @@ pub struct CellView {
     focus_handle: FocusHandle,
     history: Vec<HistoryEntry>,
     extents: Rect,
+    drc: DrcStatus,
+    hidden_rules: HashSet<String>,
 
     start_mouse: Option<Point<Pixels>>,
     press_position: Option<Point<Pixels>>,
@@ -52,7 +56,11 @@ pub struct CellView {
 
 impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |this, _, cx| {
+            this.drc.invalidate();
+            cx.notify();
+        })
+        .detach();
         let current_cell = library.read(cx).cells.first().unwrap().name.clone();
         let extents = library.read(cx).cell_extents(&current_cell);
         Self {
@@ -69,6 +77,8 @@ impl CellView {
             focus_handle: cx.focus_handle(),
             history: vec![],
             extents,
+            drc: DrcStatus::NotRun,
+            hidden_rules: HashSet::new(),
             start_mouse: None,
             press_position: None,
             panning: false,
@@ -94,6 +104,7 @@ impl CellView {
         self.viewport.set(None);
         self.selected.clear();
         self.selected_layers.clear();
+        self.drc = DrcStatus::NotRun;
         self.hovered = None;
         self.cursor = None;
         self.move_anchor = None;
@@ -255,27 +266,25 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn run_drc(&self, cx: &mut Context<Self>) {
-        let library = self.library.read(cx);
+    pub fn run_drc(&mut self, cx: &mut Context<Self>) {
+        let db_unit = self.db_unit(cx);
+        self.drc = DrcStatus::run(self.get_cell(cx), RULES_PATH, db_unit);
+        cx.notify();
+    }
 
-        let rule = Rule::width("POLY.W", 9, Um(0.05), library.db_unit);
+    pub fn drc_status(&self) -> &DrcStatus {
+        &self.drc
+    }
 
-        let scanner = RelationScanner::new(
-            library.cell(&self.current_cell).unwrap(),
-            Um(0.2),
-            library.db_unit,
-        );
-        let widths = scanner.widths(rule.layers.0);
+    pub fn is_rule_visible(&self, name: &str) -> bool {
+        !self.hidden_rules.contains(name)
+    }
 
-        for (index, width) in &widths.relations {
-            println!("Checking relation({}) = {:?}", index, width);
-            if !rule.check(width) {
-                println!(
-                    "{} failed on element {index}: {}",
-                    rule.name, width.distance
-                );
-            }
+    pub fn toggle_rule(&mut self, name: &str, cx: &mut Context<Self>) {
+        if !self.hidden_rules.remove(name) {
+            self.hidden_rules.insert(name.to_string());
         }
+        cx.notify();
     }
 
     pub fn save(&self, cx: &mut Context<Self>) {
@@ -490,6 +499,7 @@ impl Render for CellView {
             user_unit: library.user_unit,
             snap_step: grid::snap_step(library.db_unit),
         };
+        let violations = self.drc.visible_violations(&self.hidden_rules);
         let user_unit = library.user_unit;
         let snap_step = overlay.snap_step;
 
@@ -568,6 +578,7 @@ impl Render for CellView {
 
                         grid::paint(window, bounds, &vp, user_unit, snap_step);
                         painter::paint_cell(window, &vp, &elements, &overlay);
+                        painter::paint_violations(window, &vp, &violations);
                         labels::paint(window, cx, bounds, &vp, &elements, &overlay);
                     },
                 )

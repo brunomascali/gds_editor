@@ -84,6 +84,23 @@ impl Boundary {
         inside
     }
 
+    pub(crate) fn encloses(&self, other: &Boundary) -> bool {
+        let points = || self.coordinates.iter().chain(&other.coordinates);
+        let mut xs: Vec<i32> = points().map(|p| p.x).collect();
+        let mut ys: Vec<i32> = points().map(|p| p.y).collect();
+        xs.sort_unstable();
+        xs.dedup();
+        ys.sort_unstable();
+        ys.dedup();
+
+        xs.iter().all(|&x| {
+            ys.iter().all(|&y| {
+                let cell = Point::new(x, y);
+                !other.contains(cell) || self.contains(cell)
+            })
+        })
+    }
+
     pub fn area(&self) -> i64 {
         (twice_signed_area(&self.coordinates).abs() / 2) as i64
     }
@@ -340,6 +357,27 @@ mod tests {
             (orientation == Orientation::Horizontal, low, high, distance)
         });
         found
+    }
+
+    #[test]
+    fn encloses_needs_the_whole_polygon_inside() {
+        let u = boundary(&[
+            (0, 0),
+            (30, 0),
+            (30, 20),
+            (20, 20),
+            (20, 5),
+            (10, 5),
+            (10, 20),
+            (0, 20),
+        ]);
+        let rect = |x0, y0, x1, y1| boundary(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+
+        assert!(u.encloses(&rect(0, 0, 10, 20)));
+        assert!(u.encloses(&u));
+        assert!(!u.encloses(&rect(0, 10, 30, 15)));
+        assert!(!u.encloses(&rect(12, 7, 18, 15)));
+        assert!(!rect(2, 2, 8, 8).encloses(&u));
     }
 
     #[test]

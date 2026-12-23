@@ -1,0 +1,15 @@
+[layers]
+active = 1
+poly = 9
+
+[[rules]]
+name = "POLY.1"
+type = "width"
+layer = "poly"
+min = "60nm"
+
+[[rules]]
+name = "POLY.5"
+type = "space"
+layers = ["poly", "active"]
+min = "100nm"

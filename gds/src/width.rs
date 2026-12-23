@@ -114,7 +114,7 @@ fn slab_spans(sides: &[Side], low: i32, high: i32) -> Vec<Span> {
     spans
 }
 
-fn trim(edge: Edge, orientation: Orientation, low: i32, high: i32) -> Edge {
+pub(crate) fn trim(edge: Edge, orientation: Orientation, low: i32, high: i32) -> Edge {
     let clamp = |p: Point| match orientation {
         Orientation::Vertical => Point::new(p.x, p.y.clamp(low, high)),
         Orientation::Horizontal => Point::new(p.x.clamp(low, high), p.y),

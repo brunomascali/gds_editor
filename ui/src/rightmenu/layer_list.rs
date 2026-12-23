@@ -1,16 +1,10 @@
 use gpui_kit::{
     ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window,
-    component::{
-        ActiveTheme, IconName, Sizable,
-        button::{Button, ButtonCustomVariant, ButtonVariants},
-    },
-    div,
-    prelude::FluentBuilder,
-    px, rgb,
+    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
+    prelude::FluentBuilder, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors, layers};
+use crate::{cell_view::CellView, colors, layers, visibility_toggle::visibility_toggle};
 
 const HIDDEN_OPACITY: f32 = 0.45;
 
@@ -35,10 +29,6 @@ impl LayerList {
         let row_view = self.cell_view.clone();
         let opacity = if visible { 1. } else { HIDDEN_OPACITY };
         let cell_view = self.cell_view.clone();
-        let toggle_style = ButtonCustomVariant::new(cx)
-            .foreground(rgb(colors::SELECTION).into())
-            .hover(rgb(colors::TOGGLE_HOVER).into())
-            .active(rgb(colors::TOGGLE_ACTIVE).into());
 
         div()
             .id(format!("layer_row_{layer}"))
@@ -83,15 +73,7 @@ impl LayerList {
                     .child(layer.to_string()),
             )
             .child(
-                Button::new(format!("toggle_layer_visibility_{layer}"))
-                    .custom(toggle_style)
-                    .cursor_pointer()
-                    .xsmall()
-                    .icon(if visible {
-                        IconName::Eye
-                    } else {
-                        IconName::EyeOff
-                    })
+                visibility_toggle(format!("toggle_layer_visibility_{layer}"), visible, cx)
                     .tooltip(if visible { "Hide layer" } else { "Show layer" })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
