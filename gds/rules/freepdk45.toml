@@ -2,11 +2,21 @@
 active = 1
 pwell = 2
 nwell = 3
+nimplant = 4
+pimplant = 5
 poly = 9
+contact = 10
+metal1 = 11
 
 [derived]
 gate = { and = ["poly", "active"] }
 field_poly = { not = ["poly", "active"] }
+active_contact = { and = ["contact", "active"] }
+well = { or = ["nwell", "pwell"] }
+active_outside_well = { not = ["active", "well"] }
+active_or_poly = { or = ["active", "poly"] }
+contact_landing = { or = ["active_or_poly", "metal1"] }
+contact_outside_landing = { not = ["contact", "contact_landing"] }
 
 [[rules]]
 name = "POLY.1"
@@ -63,3 +73,179 @@ name = "WELL.4(p)"
 type = "width"
 layer = "pwell"
 min = "200nm"
+
+[[rules]]
+name = "IMPLANT.1 nimplant around"
+type = "enclosure"
+layer = "nimplant"
+around = "gate"
+min = "70nm"
+
+[[rules]]
+name = "IMPLANT.1 pimplant around"
+type = "enclosure"
+layer = "pimplant"
+around = "gate"
+min = "70nm"
+
+[[rules]]
+name = "IMPLANT.1 nimplant beside"
+type = "space"
+layers = ["nimplant", "gate"]
+min = "70nm"
+
+[[rules]]
+name = "IMPLANT.1 pimplant beside"
+type = "space"
+layers = ["pimplant", "gate"]
+min = "70nm"
+
+[[rules]]
+name = "IMPLANT.2 nimplant around"
+type = "enclosure"
+layer = "nimplant"
+around = "active_contact"
+min = "25nm"
+
+[[rules]]
+name = "IMPLANT.2 pimplant around"
+type = "enclosure"
+layer = "pimplant"
+around = "active_contact"
+min = "25nm"
+
+[[rules]]
+name = "IMPLANT.2 nimplant beside"
+type = "space"
+layers = ["nimplant", "active_contact"]
+min = "25nm"
+
+[[rules]]
+name = "IMPLANT.2 pimplant beside"
+type = "space"
+layers = ["pimplant", "active_contact"]
+min = "25nm"
+
+[[rules]]
+name = "IMPLANT.3 nimplant"
+type = "width"
+layer = "nimplant"
+min = "45nm"
+
+[[rules]]
+name = "IMPLANT.3 pimplant"
+type = "width"
+layer = "pimplant"
+min = "45nm"
+
+[[rules]]
+name = "IMPLANT.4 nimplant"
+type = "space"
+layer = "nimplant"
+min = "45nm"
+
+[[rules]]
+name = "IMPLANT.4 pimplant"
+type = "space"
+layer = "pimplant"
+min = "45nm"
+
+[[rules]]
+name = "IMPLANT.4 nimplant to pimplant"
+type = "space"
+layers = ["nimplant", "pimplant"]
+min = "45nm"
+
+[[rules]]
+name = "IMPLANT.5"
+type = "overlap"
+layers = ["nimplant", "pimplant"]
+max = "0nm"
+
+[[rules]]
+name = "ACTIVE.1"
+type = "width"
+layer = "active"
+min = "90nm"
+
+[[rules]]
+name = "ACTIVE.2"
+type = "space"
+layer = "active"
+min = "80nm"
+
+[[rules]]
+name = "ACTIVE.3 nwell around"
+type = "enclosure"
+layer = "nwell"
+around = "active"
+min = "55nm"
+
+[[rules]]
+name = "ACTIVE.3 pwell around"
+type = "enclosure"
+layer = "pwell"
+around = "active"
+min = "55nm"
+
+[[rules]]
+name = "ACTIVE.3 nwell beside"
+type = "space"
+layers = ["nwell", "active"]
+min = "55nm"
+
+[[rules]]
+name = "ACTIVE.3 pwell beside"
+type = "space"
+layers = ["pwell", "active"]
+min = "55nm"
+
+[[rules]]
+name = "ACTIVE.4"
+type = "width"
+layer = "active_outside_well"
+max = "0nm"
+
+[[rules]]
+name = "CONTACT.1"
+type = "width"
+layer = "contact"
+min = "65nm"
+
+[[rules]]
+name = "CONTACT.2"
+type = "space"
+layer = "contact"
+min = "75nm"
+
+[[rules]]
+name = "CONTACT.3"
+type = "width"
+layer = "contact_outside_landing"
+max = "0nm"
+
+[[rules]]
+name = "CONTACT.4"
+type = "enclosure"
+layer = "active"
+around = "contact"
+min = "5nm"
+
+[[rules]]
+name = "CONTACT.5"
+type = "enclosure"
+layer = "poly"
+around = "contact"
+min = "5nm"
+
+[[rules]]
+name = "CONTACT.6"
+type = "space"
+layers = ["contact", "gate"]
+min = "35nm"
+
+[[rules]]
+name = "CONTACT.7"
+type = "space"
+layers = ["contact", "field_poly"]
+min = "90nm"
