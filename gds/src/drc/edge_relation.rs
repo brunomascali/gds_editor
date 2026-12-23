@@ -7,6 +7,7 @@ use crate::{
 pub enum Relation {
     Width,
     Space,
+    Extension,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,7 @@ impl EdgeRelation {
         let distance = match relation {
             Relation::Width => Self::compute_width(first, second),
             Relation::Space => Self::compute_space(first, second),
+            Relation::Extension => Self::compute_extension(first, second),
         }
         .unwrap();
 
@@ -34,12 +36,25 @@ impl EdgeRelation {
     }
 
     pub fn region(&self) -> [Point; 4] {
-        [
-            self.first.start,
-            self.first.end,
-            self.second.start,
-            self.second.end,
-        ]
+        let (start, end) = match self.relation {
+            Relation::Width | Relation::Space => (self.second.start, self.second.end),
+            Relation::Extension => (self.second.end, self.second.start),
+        };
+        [self.first.start, self.first.end, start, end]
+    }
+
+    pub fn compute_extension(first: Edge, second: Edge) -> Option<i32> {
+        let direction = first.direction()?;
+        if second.direction()? != direction {
+            return None;
+        }
+
+        match direction {
+            Direction::Up => first.start.x.checked_sub(second.start.x),
+            Direction::Down => second.start.x.checked_sub(first.start.x),
+            Direction::Left => first.start.y.checked_sub(second.start.y),
+            Direction::Right => second.start.y.checked_sub(first.start.y),
+        }
     }
 
     pub fn compute_space(first: Edge, second: Edge) -> Option<i32> {
@@ -113,6 +128,42 @@ mod tests {
                 Point::new(0, 9),
                 Point::new(5, 9),
                 Point::new(5, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn extension_is_how_far_the_first_edge_is_outside_the_second() {
+        let pairs = [
+            (edge((7, 0), (7, 9)), edge((5, 0), (5, 9))),
+            (edge((3, 9), (3, 0)), edge((5, 9), (5, 0))),
+            (edge((9, 7), (0, 7)), edge((9, 5), (0, 5))),
+            (edge((0, 3), (9, 3)), edge((0, 5), (9, 5))),
+        ];
+        for (outer, inner) in pairs {
+            assert_eq!(EdgeRelation::compute_extension(outer, inner), Some(2));
+            assert_eq!(EdgeRelation::compute_extension(inner, outer), Some(-2));
+            assert_eq!(EdgeRelation::compute_extension(outer, outer), Some(0));
+        }
+
+        let (up, down) = (edge((0, 0), (0, 9)), edge((5, 9), (5, 0)));
+        assert_eq!(EdgeRelation::compute_extension(up, down), None);
+    }
+
+    #[test]
+    fn region_of_an_extension_does_not_cross_itself() {
+        let extension = EdgeRelation::new(
+            edge((9, 7), (0, 7)),
+            edge((9, 5), (0, 5)),
+            Relation::Extension,
+        );
+        assert_eq!(
+            extension.region(),
+            [
+                Point::new(9, 7),
+                Point::new(0, 7),
+                Point::new(0, 5),
+                Point::new(9, 5),
             ]
         );
     }

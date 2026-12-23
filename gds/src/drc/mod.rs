@@ -1,3 +1,4 @@
+mod derived;
 mod edge_relation;
 mod relation_scanner;
 mod rule;

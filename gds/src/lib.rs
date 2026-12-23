@@ -1,11 +1,13 @@
 use std::{fs, io, path};
 
+mod boolean;
 mod builder;
 mod cell;
 mod drc;
 mod edge;
 mod element;
 mod encoder;
+mod extension;
 mod library;
 mod lower;
 mod path_type;
@@ -16,6 +18,7 @@ mod space;
 mod units;
 mod width;
 
+pub use boolean::{BooleanOperation, combine};
 pub use cell::Cell;
 pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan};
 pub use edge::{Direction, Edge, Orientation};

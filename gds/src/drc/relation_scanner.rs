@@ -1,5 +1,7 @@
+use std::collections::HashSet;
+
 use super::EdgeRelation;
-use crate::{Boundary, Cell, Edge, IntoDbUnits, space};
+use crate::{Boundary, Cell, Edge, IntoDbUnits, extension, space};
 
 pub struct RelationScanner<'a> {
     cell: &'a Cell,
@@ -42,6 +44,7 @@ impl<'a> RelationScanner<'a> {
         let other =
             (first_layer != second_layer).then(|| self.shapes(second_layer, &mut scan.unsupported));
 
+        let mut seen = HashSet::new();
         for (position, a) in first.iter().enumerate() {
             let candidates = match &other {
                 Some(second) => second.as_slice(),
@@ -55,8 +58,31 @@ impl<'a> RelationScanner<'a> {
                 {
                     continue;
                 }
-                scan.relations
-                    .extend(spaces.into_iter().map(|space| ((a.index, b.index), space)));
+                scan.relations.extend(
+                    spaces
+                        .into_iter()
+                        .filter(|space| seen.insert(unordered_edges(space)))
+                        .map(|space| ((a.index, b.index), space)),
+                );
+            }
+        }
+        scan
+    }
+
+    pub fn extensions(&self, layer: i16, past_layer: i16) -> Scan<(usize, usize)> {
+        let mut scan = Scan::default();
+        let first = self.shapes(layer, &mut scan.unsupported);
+        let other = (layer != past_layer).then(|| self.shapes(past_layer, &mut scan.unsupported));
+        let second = other.as_deref().unwrap_or(&first);
+
+        for a in &first {
+            for b in second.iter().filter(|b| b.index != a.index) {
+                let extensions = extension::extensions(&a.edges, &b.edges, self.max_scan_distance);
+                scan.relations.extend(
+                    extensions
+                        .into_iter()
+                        .map(|extension| ((a.index, b.index), extension)),
+                );
             }
         }
         scan
@@ -78,6 +104,13 @@ impl<'a> RelationScanner<'a> {
         }
         shapes
     }
+}
+
+fn unordered_edges(relation: &EdgeRelation) -> [[i32; 4]; 2] {
+    let mut edges = [relation.first, relation.second]
+        .map(|edge| [edge.start.x, edge.start.y, edge.end.x, edge.end.y]);
+    edges.sort_unstable();
+    edges
 }
 
 struct Shape<'a> {
@@ -188,6 +221,18 @@ mod tests {
     }
 
     #[test]
+    fn spaces_between_overlapping_layers_are_reported_once() {
+        let gates = vec![
+            rect(9, 0, -10, 10, 30),
+            rect(9, 25, -10, 35, 30),
+            rect(100, 0, 0, 10, 20),
+            rect(100, 25, 0, 35, 20),
+        ];
+        assert_eq!(spaces(gates.clone(), (9, 100)), [((0, 3), 15)]);
+        assert_eq!(spaces(gates, (100, 9)), [((2, 1), 15)]);
+    }
+
+    #[test]
     fn spaces_skip_distant_touching_and_diagonal_neighbours() {
         let first = || rect(9, 0, 0, 10, 10);
         assert!(spaces(vec![first(), rect(9, 61, 0, 70, 10)], (9, 9)).is_empty());
@@ -215,6 +260,86 @@ mod tests {
         assert_eq!(
             spaces(vec![u, rect(9, 12, 6, 18, 18)], (1, 9)),
             [((0, 1), 2), ((0, 1), 1), ((0, 1), 2)]
+        );
+    }
+
+    fn extensions(elements: Vec<Element>, layers: (i16, i16)) -> Vec<((usize, usize), i32)> {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements,
+        };
+        RelationScanner::new(&cell, Nm(50.), DB_UNIT)
+            .extensions(layers.0, layers.1)
+            .relations
+            .iter()
+            .map(|(elements, extension)| (*elements, extension.distance))
+            .collect()
+    }
+
+    #[test]
+    fn extensions_measure_where_one_layer_crosses_out_of_the_other() {
+        let gate = || vec![rect(9, 40, -6, 50, 28), rect(1, 0, 0, 100, 20)];
+        assert_eq!(extensions(gate(), (9, 1)), [((0, 1), 6), ((0, 1), 8)]);
+        assert_eq!(extensions(gate(), (1, 9)), [((1, 0), 50), ((1, 0), 40)]);
+    }
+
+    #[test]
+    fn extensions_keep_flush_ends_but_not_ends_inside() {
+        let gate = vec![rect(9, 40, 5, 50, 20), rect(1, 0, 0, 100, 20)];
+        assert_eq!(extensions(gate, (9, 1)), [((0, 1), 0)]);
+    }
+
+    #[test]
+    fn extensions_need_overlap_and_the_scan_distance() {
+        let apart = vec![rect(9, 40, 25, 50, 30), rect(1, 0, 0, 100, 20)];
+        assert!(extensions(apart, (9, 1)).is_empty());
+        let touching = vec![rect(9, 40, 20, 50, 30), rect(1, 0, 0, 100, 20)];
+        assert!(extensions(touching, (9, 1)).is_empty());
+        let far = vec![rect(9, 40, 5, 50, 71), rect(1, 0, 0, 100, 20)];
+        assert!(extensions(far, (9, 1)).is_empty());
+    }
+
+    #[test]
+    fn extensions_stop_at_the_first_edge_of_each_arm() {
+        let u = boundary(
+            9,
+            &[
+                (0, 5),
+                (30, 5),
+                (30, 40),
+                (20, 40),
+                (20, 15),
+                (10, 15),
+                (10, 30),
+                (0, 30),
+            ],
+        );
+        let active = rect(1, -100, 0, 100, 20);
+        assert_eq!(
+            extensions(vec![u, active], (9, 1)),
+            [((0, 1), 10), ((0, 1), 20)]
+        );
+    }
+
+    #[test]
+    fn extensions_ignore_the_gap_between_two_arms() {
+        let u = boundary(
+            1,
+            &[
+                (0, 0),
+                (90, 0),
+                (90, 30),
+                (0, 30),
+                (0, 20),
+                (80, 20),
+                (80, 10),
+                (0, 10),
+            ],
+        );
+        let gate = rect(9, 40, -5, 50, 37);
+        assert_eq!(
+            extensions(vec![gate, u], (9, 1)),
+            [((0, 1), 5), ((0, 1), 7)]
         );
     }
 }

@@ -2,14 +2,37 @@
 active = 1
 poly = 9
 
+[derived]
+gate = { and = ["poly", "active"] }
+field_poly = { not = ["poly", "active"] }
+
 [[rules]]
 name = "POLY.1"
 type = "width"
 layer = "poly"
-min = "60nm"
+min = "50nm"
+
+[[rules]]
+name = "POLY.2"
+type = "space"
+layer = "gate"
+min = "140nm"
+
+[[rules]]
+name = "POLY.3"
+type = "extension"
+layer = "poly"
+past = "active"
+min = "50nm"
 
 [[rules]]
 name = "POLY.5"
 type = "space"
 layers = ["poly", "active"]
-min = "100nm"
+min = "50nm"
+
+[[rules]]
+name = "POLY.6"
+type = "space"
+layer = "field_poly"
+min = "75nm"

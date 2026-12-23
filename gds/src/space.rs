@@ -31,7 +31,7 @@ fn space(first: Edge, second: Edge) -> Option<EdgeRelation> {
     ))
 }
 
-fn extent(edge: Edge, orientation: Orientation) -> (i32, i32) {
+pub(crate) fn extent(edge: Edge, orientation: Orientation) -> (i32, i32) {
     let (from, to) = match orientation {
         Orientation::Vertical => (edge.start.y, edge.end.y),
         Orientation::Horizontal => (edge.start.x, edge.end.x),

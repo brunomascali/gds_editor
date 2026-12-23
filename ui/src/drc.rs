@@ -23,10 +23,11 @@ impl DrcStatus {
         match RuleFile::read(rules_path) {
             Ok(file) => {
                 println!("Running DRC on {}", cell.name);
+                let cell = file.with_derived_layers(cell);
                 let results = file
                     .rules(db_unit)
                     .iter()
-                    .map(|rule| check_rule(cell, rule, db_unit))
+                    .map(|rule| check_rule(&cell, rule, db_unit))
                     .collect();
                 let status = Self::Finished(results);
                 println!("DRC finished with {} violations", status.violation_count());
@@ -90,6 +91,15 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
                 .relations
                 .into_iter()
                 .map(|((first, second), space)| (format!("{first} - {second}"), space))
+                .collect();
+            (relations, scan.unsupported)
+        }
+        Relation::Extension => {
+            let scan = scanner.extensions(rule.layers.0, rule.layers.1);
+            let relations = scan
+                .relations
+                .into_iter()
+                .map(|((first, second), extension)| (format!("{first} - {second}"), extension))
                 .collect();
             (relations, scan.unsupported)
         }

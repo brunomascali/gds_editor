@@ -8,7 +8,9 @@ use crate::{colors, grid, layers, viewport::Viewport};
 const SELECTION_WIDTH_PX: f32 = 2.0;
 const HOVER_WIDTH_PX: f32 = 1.5;
 const LAYER_OUTLINE_WIDTH_PX: f32 = 1.5;
-const VIOLATION_OUTLINE_WIDTH_PX: f32 = 1.5;
+const VIOLATION_EDGE_WIDTH_PX: f32 = 2.0;
+const VIOLATION_SIDE_WIDTH_PX: f32 = 1.0;
+const VIOLATION_SIDE_DASH_PX: [f32; 2] = [4.0, 3.0];
 
 #[derive(Debug, Clone, Default)]
 pub struct Overlay {
@@ -112,21 +114,38 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
 }
 
 pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRelation]) {
+    let mut edges = PathBuilder::stroke(px(VIOLATION_EDGE_WIDTH_PX));
+    let mut sides = PathBuilder::stroke(px(VIOLATION_SIDE_WIDTH_PX))
+        .dash_array(&VIOLATION_SIDE_DASH_PX.map(px));
+
     for violation in violations {
         let corners = violation.region().map(|p| vp.cell_to_screen(p));
-        for (mut path, color) in [
-            (PathBuilder::fill(), colors::violation_color()),
-            (
-                PathBuilder::stroke(px(VIOLATION_OUTLINE_WIDTH_PX)),
-                colors::violation_outline_color(),
-            ),
-        ] {
-            trace(&mut path, corners);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
+        let mut fill = PathBuilder::fill();
+        trace(&mut fill, corners);
+        if let Ok(path) = fill.build() {
+            window.paint_path(path, colors::violation_color());
+        }
+
+        let [first_start, first_end, second_start, second_end] = corners;
+        segment(&mut edges, first_start, first_end);
+        segment(&mut edges, second_start, second_end);
+        segment(&mut sides, first_end, second_start);
+        segment(&mut sides, second_end, first_start);
+    }
+
+    if violations.is_empty() {
+        return;
+    }
+    for path in [sides, edges] {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, colors::violation_outline_color());
         }
     }
+}
+
+fn segment(path: &mut PathBuilder, from: Point<Pixels>, to: Point<Pixels>) {
+    path.move_to(from);
+    path.line_to(to);
 }
 
 fn trace(path: &mut PathBuilder, points: impl IntoIterator<Item = Point<Pixels>>) {

@@ -39,14 +39,33 @@ impl Rule {
         }
     }
 
+    pub fn extension(
+        name: impl Into<String>,
+        layer: i16,
+        past_layer: i16,
+        value: impl IntoDbUnits,
+        db_unit: f64,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relation: Relation::Extension,
+            layers: (layer, past_layer),
+            value: value.into_db_units(db_unit),
+        }
+    }
+
     pub fn check(&self, relation: &EdgeRelation) -> bool {
         !self.applies_to(relation) || relation.distance >= self.value
     }
 
     fn applies_to(&self, relation: &EdgeRelation) -> bool {
         let (first, second) = (relation.first.layer, relation.second.layer);
+        let reversible = match self.relation {
+            Relation::Width | Relation::Space => true,
+            Relation::Extension => false,
+        };
         self.relation == relation.relation
-            && (self.layers == (first, second) || self.layers == (second, first))
+            && (self.layers == (first, second) || reversible && self.layers == (second, first))
     }
 }
 
@@ -103,6 +122,25 @@ mod tests {
         assert!(rule.check(&space(500, (9, 1))));
         assert!(rule.check(&space(499, (9, 9))));
         assert!(rule.check(&width(499, (9, 1))));
+    }
+
+    #[test]
+    fn extension_rule_depends_on_the_layer_order() {
+        let rule = Rule::extension("POLY.3", 9, 1, Um(0.055), DB_UNIT);
+        assert_eq!(rule.relation, Relation::Extension);
+        assert_eq!(rule.value, 550);
+
+        let extension = |distance, layers: (i16, i16)| {
+            EdgeRelation::new(
+                Edge::from_vertices(Point::new(distance, 0), Point::new(distance, 100), layers.0),
+                Edge::from_vertices(Point::new(0, 0), Point::new(0, 100), layers.1),
+                Relation::Extension,
+            )
+        };
+        assert!(!rule.check(&extension(549, (9, 1))));
+        assert!(!rule.check(&extension(0, (9, 1))));
+        assert!(rule.check(&extension(550, (9, 1))));
+        assert!(rule.check(&extension(549, (1, 9))));
     }
 
     #[test]

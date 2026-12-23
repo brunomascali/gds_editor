@@ -1,7 +1,6 @@
 use gpui_kit::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
-    prelude::FluentBuilder, px, rgb,
+    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div, px, rgb,
 };
 
 use crate::{
@@ -54,8 +53,7 @@ impl DrcPanel {
             .child(
                 div()
                     .opacity(opacity)
-                    .text_color(cx.theme().muted_foreground)
-                    .when(count > 0, |label| label.text_color(rgb(colors::DRC_FAILED)))
+                    .text_color(rgb(colors::DRC_FAILED))
                     .child(count.to_string()),
             )
             .child(
@@ -107,6 +105,7 @@ impl Render for DrcPanel {
                     .results()
                     .iter()
                     .enumerate()
+                    .filter(|(_, result)| !result.violations.is_empty())
                     .map(|(index, result)| self.rule_row(index, result, cx)),
             )
     }
