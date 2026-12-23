@@ -1,7 +1,7 @@
 use gpui_kit::{
-    ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    component::ActiveTheme, div, prelude::FluentBuilder, px, rgb,
+    Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, component::ActiveTheme, div,
+    prelude::FluentBuilder, px, rgb,
 };
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     colors,
     layers::{self, LayerStyle},
     painter,
-    visibility_toggle::visibility_toggle,
+    visibility_toggle::{highlight_toggle, visibility_toggle},
 };
 
 const HIDDEN_OPACITY: f32 = 0.45;
@@ -54,14 +54,16 @@ impl LayerList {
 
     fn layer_row(&self, layer: i16, cx: &Context<Self>) -> impl IntoElement + use<> {
         let visible = self.cell_view.read(cx).is_layer_visible(layer);
-        let selected = self.cell_view.read(cx).is_layer_selected(layer);
-        let hover_color = if selected {
+        let active = self.cell_view.read(cx).is_layer_active(layer);
+        let highlighted = self.cell_view.read(cx).is_layer_highlighted(layer);
+        let hover_color = if active {
             colors::ROW_SELECTED_HOVER
         } else {
             colors::ROW_HOVER
         };
         let group = SharedString::from(format!("layer_row_group_{layer}"));
         let row_view = self.cell_view.clone();
+        let highlight_view = self.cell_view.clone();
         let opacity = if visible { 1. } else { HIDDEN_OPACITY };
         let cell_view = self.cell_view.clone();
 
@@ -69,12 +71,10 @@ impl LayerList {
             .id(format!("layer_row_{layer}"))
             .group(group.clone())
             .cursor_pointer()
-            .when(selected, |row| row.bg(rgb(colors::ROW_SELECTED)))
+            .when(active, |row| row.bg(rgb(colors::ROW_SELECTED)))
             .hover(move |row| row.bg(rgb(hover_color)))
-            .on_click(move |event: &ClickEvent, _, cx| {
-                let modifiers = event.modifiers();
-                let extend = modifiers.shift || modifiers.secondary(cx);
-                row_view.update(cx, |view, cx| view.select_layer(layer, extend, cx))
+            .on_click(move |_, _, cx| {
+                row_view.update(cx, |view, cx| view.set_active_layer(layer, cx))
             })
             .w_full()
             .h(px(28.))
@@ -102,23 +102,39 @@ impl LayerList {
                     .child(layer.to_string()),
             )
             .child(
-                div()
-                    .flex_shrink_0()
-                    .when(visible, |toggle| {
-                        toggle
-                            .invisible()
-                            .group_hover(group, |toggle| toggle.visible())
-                    })
-                    .child(
-                        visibility_toggle(format!("toggle_layer_visibility_{layer}"), visible, cx)
-                            .tooltip(if visible { "Hide layer" } else { "Show layer" })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                cell_view.update(cx, |view, cx| view.toggle_layer(layer, cx))
-                            }),
-                    ),
+                shown_on_hover(&group, highlighted).child(
+                    highlight_toggle(format!("toggle_layer_highlight_{layer}"), highlighted, cx)
+                        .tooltip(if highlighted {
+                            "Stop highlighting"
+                        } else {
+                            "Highlight layer"
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            highlight_view
+                                .update(cx, |view, cx| view.toggle_layer_highlight(layer, cx))
+                        }),
+                ),
+            )
+            .child(
+                shown_on_hover(&group, !visible).child(
+                    visibility_toggle(format!("toggle_layer_visibility_{layer}"), visible, cx)
+                        .tooltip(if visible { "Hide layer" } else { "Show layer" })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cell_view.update(cx, |view, cx| view.toggle_layer(layer, cx))
+                        }),
+                ),
             )
     }
+}
+
+fn shown_on_hover(group: &SharedString, always: bool) -> Div {
+    div().flex_shrink_0().when(!always, |toggle| {
+        toggle
+            .invisible()
+            .group_hover(group.clone(), |toggle| toggle.visible())
+    })
 }
 
 fn swatch(layer: i16) -> Div {

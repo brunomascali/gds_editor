@@ -40,7 +40,8 @@ pub struct CellView {
     hovered: Option<usize>,
     hidden_layers: HashSet<i16>,
     show_labels: bool,
-    selected_layers: HashSet<i16>,
+    active_layer: Option<i16>,
+    highlighted_layers: HashSet<i16>,
     cursor: Option<gds::Point>,
     move_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
@@ -77,7 +78,8 @@ impl CellView {
             hovered: None,
             hidden_layers: HashSet::from(layers::HIDDEN_BY_DEFAULT),
             show_labels: true,
-            selected_layers: HashSet::new(),
+            active_layer: None,
+            highlighted_layers: HashSet::new(),
             cursor: None,
             move_anchor: None,
             focus_handle: cx.focus_handle(),
@@ -111,7 +113,7 @@ impl CellView {
         self.extents = self.library.read(cx).cell_extents(name);
         self.viewport.set(None);
         self.selected.clear();
-        self.selected_layers.clear();
+        self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
         self.hovered = None;
         self.cursor = None;
@@ -135,20 +137,22 @@ impl CellView {
         !self.hidden_layers.contains(&layer)
     }
 
-    pub fn is_layer_selected(&self, layer: i16) -> bool {
-        self.selected_layers.contains(&layer)
+    pub fn is_layer_active(&self, layer: i16) -> bool {
+        self.active_layer == Some(layer)
     }
 
-    pub fn select_layer(&mut self, layer: i16, extend: bool, cx: &mut Context<Self>) {
-        let was_selected = self.selected_layers.contains(&layer);
-        let deselect = was_selected && (extend || self.selected_layers.len() == 1);
-        if !extend {
-            self.selected_layers.clear();
-        }
-        if deselect {
-            self.selected_layers.remove(&layer);
-        } else {
-            self.selected_layers.insert(layer);
+    pub fn set_active_layer(&mut self, layer: i16, cx: &mut Context<Self>) {
+        self.active_layer = Some(layer);
+        cx.notify();
+    }
+
+    pub fn is_layer_highlighted(&self, layer: i16) -> bool {
+        self.highlighted_layers.contains(&layer)
+    }
+
+    pub fn toggle_layer_highlight(&mut self, layer: i16, cx: &mut Context<Self>) {
+        if !self.highlighted_layers.remove(&layer) {
+            self.highlighted_layers.insert(layer);
         }
         cx.notify();
     }
@@ -556,7 +560,7 @@ impl Render for CellView {
             selected: self.selected.clone(),
             hovered: self.hovered,
             hidden_layers: self.hidden_layers.clone(),
-            highlighted_layers: self.selected_layers.clone(),
+            highlighted_layers: self.highlighted_layers.clone(),
             move_anchor: match self.tool() {
                 Tool::Move => self.move_anchor,
                 _ => None,

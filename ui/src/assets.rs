@@ -7,7 +7,7 @@ use gpui_kit::{
 
 icon_assets!(
     ToolbarIcons,
-    [MousePointer2, Move, VectorPolygon, Trash, Save]
+    [MousePointer2, Move, VectorPolygon, Trash, Save, Highlighter]
 );
 
 pub struct AppAssets;
@@ -46,6 +46,7 @@ mod tests {
             IconName::Save,
             IconName::Eye,
             IconName::EyeOff,
+            IconName::Highlighter,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
