@@ -59,6 +59,25 @@ pub enum Element {
 }
 
 impl Boundary {
+    pub fn rectangle(layer: i16, corner: Point, opposite: Point) -> Option<Self> {
+        let (left, right) = (corner.x.min(opposite.x), corner.x.max(opposite.x));
+        let (bottom, top) = (corner.y.min(opposite.y), corner.y.max(opposite.y));
+        if left == right || bottom == top {
+            return None;
+        }
+        Some(Self {
+            layer,
+            coordinates: vec![
+                Point::new(left, bottom),
+                Point::new(right, bottom),
+                Point::new(right, top),
+                Point::new(left, top),
+                Point::new(left, bottom),
+            ],
+            ..Default::default()
+        })
+    }
+
     pub fn contains(&self, p: Point) -> bool {
         let pts = &self.coordinates;
         if pts.len() < 3 {
@@ -244,6 +263,32 @@ mod tests {
             coordinates: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rectangle_is_the_same_from_any_pair_of_opposite_corners() {
+        let expected = Boundary {
+            layer: 11,
+            ..boundary(&[(0, 5), (20, 5), (20, 10), (0, 10), (0, 5)])
+        };
+        for (corner, opposite) in [
+            ((0, 5), (20, 10)),
+            ((20, 10), (0, 5)),
+            ((0, 10), (20, 5)),
+            ((20, 5), (0, 10)),
+        ] {
+            let point = |(x, y)| Point::new(x, y);
+            let rectangle = Boundary::rectangle(11, point(corner), point(opposite));
+            assert_eq!(rectangle, Some(expected.clone()));
+        }
+    }
+
+    #[test]
+    fn rectangle_needs_both_width_and_height() {
+        let origin = Point::new(0, 0);
+        assert_eq!(Boundary::rectangle(11, origin, origin), None);
+        assert_eq!(Boundary::rectangle(11, origin, Point::new(10, 0)), None);
+        assert_eq!(Boundary::rectangle(11, origin, Point::new(0, 10)), None);
     }
 
     #[test]

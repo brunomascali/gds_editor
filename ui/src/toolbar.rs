@@ -16,6 +16,8 @@ use crate::{
     colors,
 };
 
+pub const HEIGHT_PX: f32 = 40.;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
     #[default]
@@ -102,7 +104,7 @@ impl Render for Toolbar {
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
             .flex_shrink_0()
-            .h(px(40.))
+            .h(px(HEIGHT_PX))
             .w_full()
             .flex()
             .items_center()
@@ -126,17 +128,14 @@ impl Render for Toolbar {
                         Tool::Move,
                         cx,
                     ))
-                    .child(
-                        self.tool_button(
-                            "tool-draw",
-                            "Draw",
-                            IconName::VectorPolygon,
-                            "Draw polygons (not available yet)",
-                            Tool::Draw,
-                            cx,
-                        )
-                        .disabled(true),
-                    )
+                    .child(self.tool_button(
+                        "tool-draw",
+                        "Draw",
+                        IconName::VectorPolygon,
+                        "Draw rectangles on the selected layer: click two opposite corners (Esc cancels)",
+                        Tool::Draw,
+                        cx,
+                    ))
                     .content(divider())
                     .child(
                         self.action_button(

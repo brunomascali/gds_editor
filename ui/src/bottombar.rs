@@ -4,7 +4,7 @@ use gpui_kit::{
     div, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors, units::format_length};
+use crate::{cell_view::CellView, colors, layers, toolbar::Tool, units::format_length};
 
 pub struct BottomBar {
     cell_view: Entity<CellView>,
@@ -12,7 +12,9 @@ pub struct BottomBar {
 
 impl BottomBar {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
+        let pointer = cell_view.read(cx).pointer().clone();
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
+        cx.observe(&pointer, |_, _, cx| cx.notify()).detach();
         Self { cell_view }
     }
 }
@@ -20,9 +22,9 @@ impl BottomBar {
 impl Render for BottomBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cell_view = self.cell_view.read(cx);
-        let position = position_text(cell_view.cursor(), cell_view.db_unit(cx));
+        let position = position_text(cell_view.pointer().read(cx).position, cell_view.db_unit(cx));
         let status = [
-            format!("Tool: {:?}", cell_view.tool()),
+            tool_text(cell_view.tool(), cell_view.active_layer()),
             format!("{} selected", cell_view.selected_count()),
             format!("Zoom {:.0}%", cell_view.zoom_percent()),
         ];
@@ -50,6 +52,14 @@ fn items(texts: impl IntoIterator<Item = String>) -> impl IntoElement {
     div().flex().items_center().gap(px(20.)).children(texts)
 }
 
+fn tool_text(tool: Tool, active_layer: Option<i16>) -> String {
+    match (tool, active_layer) {
+        (Tool::Draw, None) => "Select a layer to draw on".to_string(),
+        (Tool::Draw, Some(layer)) => format!("Tool: Draw on {}", layers::name(layer)),
+        _ => format!("Tool: {tool:?}"),
+    }
+}
+
 fn position_text(cursor: Option<Point>, db_unit: f64) -> Option<[String; 2]> {
     let cursor = cursor?;
     Some([
@@ -61,6 +71,13 @@ fn position_text(cursor: Option<Point>, db_unit: f64) -> Option<[String; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draw_tool_names_its_layer_or_asks_for_one() {
+        assert_eq!(tool_text(Tool::Draw, None), "Select a layer to draw on");
+        assert_eq!(tool_text(Tool::Draw, Some(11)), "Tool: Draw on metal1");
+        assert_eq!(tool_text(Tool::Select, Some(11)), "Tool: Select");
+    }
 
     #[test]
     fn position_is_shown_in_microns() {

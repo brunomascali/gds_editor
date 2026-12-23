@@ -6,6 +6,9 @@ pub struct HistoryEntry {
 }
 
 pub enum Action {
+    AddElement {
+        index: usize,
+    },
     DeleteElement {
         index: usize,
         element: Element,

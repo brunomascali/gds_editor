@@ -8,10 +8,12 @@ use std::{
 
 use gds::{Library, Rect};
 use gpui_kit::{
-    App, Bounds, ClickEvent, Context, Entity, FocusHandle, HoverListenerMode, InteractiveElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, StatefulInteractiveElement, Styled, Task, Window, canvas, div,
-    prelude::IntoElement, px,
+    App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
+    HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent, StatefulInteractiveElement,
+    Styled, Task, Window, canvas, div,
+    prelude::{FluentBuilder, IntoElement},
+    px,
 };
 
 use crate::{
@@ -19,6 +21,7 @@ use crate::{
     drc::DrcStatus,
     grid, labels, layers,
     painter::{self, Overlay},
+    placement::{Placement, Pointer, Preview},
     toolbar::Tool,
     viewport::Viewport,
     zoom_controls::zoom_controls,
@@ -42,8 +45,9 @@ pub struct CellView {
     show_labels: bool,
     active_layer: Option<i16>,
     highlighted_layers: HashSet<i16>,
-    cursor: Option<gds::Point>,
+    pointer: Entity<Pointer>,
     move_anchor: Option<gds::Point>,
+    draw_anchor: Option<gds::Point>,
     focus_handle: FocusHandle,
     history: Vec<HistoryEntry>,
     extents: Rect,
@@ -80,8 +84,9 @@ impl CellView {
             show_labels: true,
             active_layer: None,
             highlighted_layers: HashSet::new(),
-            cursor: None,
+            pointer: cx.new(|_| Pointer::default()),
             move_anchor: None,
+            draw_anchor: None,
             focus_handle: cx.focus_handle(),
             history: vec![],
             extents,
@@ -116,8 +121,9 @@ impl CellView {
         self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
         self.hovered = None;
-        self.cursor = None;
+        self.set_pointer(None, cx);
         self.move_anchor = None;
+        self.draw_anchor = None;
         self.cancel_press();
         cx.notify();
     }
@@ -135,6 +141,10 @@ impl CellView {
 
     pub fn is_layer_visible(&self, layer: i16) -> bool {
         !self.hidden_layers.contains(&layer)
+    }
+
+    pub fn active_layer(&self) -> Option<i16> {
+        self.active_layer
     }
 
     pub fn is_layer_active(&self, layer: i16) -> bool {
@@ -213,8 +223,47 @@ impl CellView {
             .smallest_boundary_at(point, |boundary| self.is_layer_visible(boundary.layer))
     }
 
-    pub fn cursor(&self) -> Option<gds::Point> {
-        self.cursor
+    pub fn pointer(&self) -> &Entity<Pointer> {
+        &self.pointer
+    }
+
+    fn set_pointer(&self, position: Option<gds::Point>, cx: &mut Context<Self>) {
+        self.pointer.update(cx, |pointer, cx| {
+            if pointer.position != position {
+                pointer.position = position;
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn is_placing(&self) -> bool {
+        self.draw_anchor.is_some() || self.move_anchor.is_some()
+    }
+
+    fn placement(&self, cx: &App) -> Option<Placement> {
+        if let Some(anchor) = self.move_anchor {
+            let elements = &self.get_cell(cx).elements;
+            let boundaries = self
+                .selected
+                .iter()
+                .filter_map(|&i| match elements.get(i)? {
+                    gds::Element::Boundary(boundary) => Some(boundary.clone()),
+                    _ => None,
+                })
+                .collect();
+            return Some(Placement::Move { boundaries, anchor });
+        }
+        let (anchor, layer) = self.draw_anchor.zip(self.active_layer)?;
+        Some(Placement::Draw { layer, anchor })
+    }
+
+    pub fn preview(&self, cx: &App) -> Option<Preview> {
+        Some(Preview {
+            placement: self.placement(cx)?,
+            viewport: self.viewport.clone(),
+            highlighted_layers: self.highlighted_layers.clone(),
+            snap_step: grid::snap_step(self.db_unit(cx)),
+        })
     }
 
     pub fn selected_boundary<'a>(&self, cx: &'a App) -> Option<&'a gds::Boundary> {
@@ -246,7 +295,9 @@ impl CellView {
 
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.current_tool = tool;
+        self.hovered = None;
         self.move_anchor = None;
+        self.draw_anchor = None;
         println!("Selecting tool: {:?}", tool);
         cx.notify();
     }
@@ -368,7 +419,8 @@ impl CellView {
         }
     }
 
-    pub fn fit_to_screen(&self, cx: &mut Context<Self>) {
+    pub fn fit_to_screen(&mut self, cx: &mut Context<Self>) {
+        self.extents = self.library.read(cx).cell_extents(&self.current_cell);
         self.viewport.set(None);
         cx.notify();
     }
@@ -423,10 +475,17 @@ impl CellView {
             return;
         };
         let position = viewport.screen_to_cell(event.position());
-        if self.current_tool == Tool::Move {
-            let step = grid::snap_step(self.db_unit(cx));
-            self.move_click(cx, position, step, event.modifiers().shift);
-            return;
+        let step = grid::snap_step(self.db_unit(cx));
+        match self.current_tool {
+            Tool::Move => {
+                self.move_click(cx, position, step, event.modifiers().shift);
+                return;
+            }
+            Tool::Draw => {
+                self.draw_click(cx, grid::snap(position, step));
+                return;
+            }
+            Tool::Select => {}
         }
         let clicked = self.visible_boundary_at(cx, position);
 
@@ -483,8 +542,37 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn cancel_move(&mut self, cx: &mut Context<Self>) {
-        if self.move_anchor.take().is_some() {
+    fn draw_click(&mut self, cx: &mut Context<Self>, position: gds::Point) {
+        let Some(layer) = self.active_layer else {
+            return;
+        };
+        self.hidden_layers.remove(&layer);
+        cx.notify();
+
+        let Some(anchor) = self.draw_anchor else {
+            self.draw_anchor = Some(position);
+            return;
+        };
+        let Some(rectangle) = gds::Boundary::rectangle(layer, anchor, position) else {
+            return;
+        };
+        self.draw_anchor = None;
+        let action = self.library.update(cx, |library, cx| {
+            let cell = library.cell_mut(&self.current_cell)?;
+            let index = cell.elements.len();
+            cell.add_element(index, gds::Element::Boundary(rectangle));
+            cx.notify();
+            Some(Action::AddElement { index })
+        });
+        if let Some(action) = action {
+            self.record(action);
+        }
+    }
+
+    pub fn cancel_placement(&mut self, cx: &mut Context<Self>) {
+        let moving = self.move_anchor.take().is_some();
+        let drawing = self.draw_anchor.take().is_some();
+        if moving || drawing {
             cx.notify();
         }
     }
@@ -505,6 +593,9 @@ impl CellView {
                 return;
             };
             match action {
+                Action::AddElement { index } => {
+                    cell.remove_element(index);
+                }
                 Action::DeleteElement { index, element } => {
                     cell.add_element(index, element);
                 }
@@ -520,20 +611,21 @@ impl CellView {
     }
 
     fn update_cursor(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
-        let cursor = self.viewport.get().map(|vp| vp.screen_to_cell(position));
-        if cursor != self.cursor {
-            self.cursor = cursor;
+        let position = self.viewport.get().map(|vp| vp.screen_to_cell(position));
+        self.set_pointer(position, cx);
+    }
+
+    fn mouse_left(&mut self, cx: &mut Context<Self>) {
+        self.set_pointer(None, cx);
+        if self.hovered.take().is_some() {
             cx.notify();
         }
     }
 
-    fn mouse_left(&mut self, cx: &mut Context<Self>) {
-        self.cursor = None;
-        self.hovered = None;
-        cx.notify();
-    }
-
     pub fn update_hover(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
+        if self.current_tool == Tool::Draw || self.is_placing() {
+            return;
+        }
         let hovered = self.viewport.get().and_then(|viewport| {
             let point = viewport.screen_to_cell(position);
             self.visible_boundary_at(cx, point)
@@ -561,12 +653,8 @@ impl Render for CellView {
             hovered: self.hovered,
             hidden_layers: self.hidden_layers.clone(),
             highlighted_layers: self.highlighted_layers.clone(),
-            move_anchor: match self.tool() {
-                Tool::Move => self.move_anchor,
-                _ => None,
-            },
+            moving: self.move_anchor.is_some(),
             user_unit: library.user_unit,
-            snap_step: grid::snap_step(library.db_unit),
             show_labels: self.show_labels,
         };
         let violations = if self.violations_lit {
@@ -575,13 +663,16 @@ impl Render for CellView {
             vec![]
         };
         let user_unit = library.user_unit;
-        let snap_step = overlay.snap_step;
+        let snap_step = grid::snap_step(library.db_unit);
 
         div()
             .id("cell-view")
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
+            .when(self.tool() == Tool::Draw, |view| {
+                view.cursor(CursorStyle::Crosshair)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
@@ -613,9 +704,6 @@ impl Render for CellView {
                     this.update_hover(cx, event.position);
                 }
                 this.update_cursor(cx, event.position);
-                if this.move_anchor.is_some() {
-                    cx.notify();
-                }
             }))
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|this, inside: &bool, _window, cx| {
@@ -628,7 +716,7 @@ impl Render for CellView {
                 match event.keystroke.key.as_str() {
                     "delete" => this.delete_polygon(cx),
                     "f" => this.fit_to_screen(cx),
-                    "escape" => this.cancel_move(cx),
+                    "escape" => this.cancel_placement(cx),
                     "s" if event.keystroke.modifiers.control => this.save(cx),
                     "z" if event.keystroke.modifiers.control => this.undo(cx),
                     c => println!("key: {}", c),
