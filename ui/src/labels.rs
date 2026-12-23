@@ -8,9 +8,8 @@ use gpui_kit::{
 
 use crate::{colors, painter::Overlay, viewport::Viewport};
 
-const DEFAULT_SIZE_PX: f32 = 13.0;
-const MIN_SIZE_PX: f32 = 10.0;
-const MAX_SIZE_PX: f32 = 400.0;
+const SIZE_PX: f32 = 12.0;
+const MIN_DRAWN_SIZE_PX: f32 = 4.0;
 const SHADOW_OFFSET_PX: f32 = 1.0;
 
 pub fn paint(
@@ -21,21 +20,19 @@ pub fn paint(
     elements: &[Element],
     overlay: &Overlay,
 ) {
+    if !overlay.show_labels {
+        return;
+    }
     for text in visible_texts(elements, &overlay.hidden_layers) {
+        if is_too_small(text.magnification, overlay.user_unit, vp.scale) {
+            continue;
+        }
         let color = if overlay.highlighted_layers.contains(&text.layer) {
-            colors::layer_outline_color(text.layer)
+            colors::layer_outline_color(text.layer, true)
         } else {
             rgb(colors::SELECTION)
         };
-        paint_label(
-            window,
-            cx,
-            bounds,
-            vp,
-            text,
-            overlay.user_unit,
-            color.into(),
-        );
+        paint_label(window, cx, bounds, vp, text, color.into());
     }
 }
 
@@ -57,10 +54,9 @@ fn paint_label(
     bounds: Bounds<Pixels>,
     vp: &Viewport,
     text: &Text,
-    user_unit: f64,
     color: Hsla,
 ) {
-    let height = px(font_size(text.magnification, user_unit, vp.scale));
+    let height = px(SIZE_PX);
     let content: SharedString = text.text.replace(['\r', '\n'], " ").into();
     let font = window.text_style().font();
     let shape = |color: Hsla, window: &Window| {
@@ -99,12 +95,10 @@ fn paint_label(
     }
 }
 
-fn font_size(magnification: f64, user_unit: f64, scale: f32) -> f32 {
-    if !(magnification > 0.0) || !(user_unit > 0.0) {
-        return DEFAULT_SIZE_PX;
-    }
-    let size = (magnification / user_unit) as f32 * scale;
-    size.round().clamp(MIN_SIZE_PX, MAX_SIZE_PX)
+fn is_too_small(magnification: f64, user_unit: f64, scale: f32) -> bool {
+    magnification > 0.0
+        && user_unit > 0.0
+        && ((magnification / user_unit) as f32 * scale) < MIN_DRAWN_SIZE_PX
 }
 
 fn label_origin(
@@ -131,11 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn font_size_scales_with_zoom_within_limits() {
-        assert_eq!(font_size(0.2, 1e-4, 0.04), 80.);
-        assert_eq!(font_size(0.2, 1e-4, 0.0001), MIN_SIZE_PX);
-        assert_eq!(font_size(0.2, 1e-4, 10.), MAX_SIZE_PX);
-        assert_eq!(font_size(0.2, 0., 1.), DEFAULT_SIZE_PX);
+    fn labels_disappear_when_zoomed_far_out() {
+        assert!(!is_too_small(0.2, 1e-4, 0.04));
+        assert!(is_too_small(0.2, 1e-4, 0.001));
+        assert!(!is_too_small(0.2, 0., 0.001));
     }
 
     #[test]

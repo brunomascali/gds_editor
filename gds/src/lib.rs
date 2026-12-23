@@ -17,7 +17,7 @@ mod units;
 
 pub use boolean::{BooleanOperation, combine};
 pub use cell::Cell;
-pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan};
+pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan, Sides, Wide};
 pub use edge::{Direction, Edge, Orientation};
 pub use element::{Boundary, Element, Path, SRef, Text};
 pub use library::{Library, Rect};

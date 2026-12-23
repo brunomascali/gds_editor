@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui_kit::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div, px, rgb,
@@ -76,11 +78,11 @@ impl Render for DrcPanel {
         let color = match status {
             DrcStatus::NotRun | DrcStatus::Outdated => cx.theme().muted_foreground,
             DrcStatus::Failed(_) => rgb(colors::DRC_FAILED).into(),
-            DrcStatus::Finished(_) if status.violation_count() > 0 => {
+            DrcStatus::Finished { .. } if status.violation_count() > 0 => {
                 rgb(colors::DRC_FAILED).into()
             }
-            DrcStatus::Finished(_) if status.has_skipped() => cx.theme().muted_foreground,
-            DrcStatus::Finished(_) => rgb(colors::DRC_PASSED).into(),
+            DrcStatus::Finished { .. } if status.has_skipped() => cx.theme().muted_foreground,
+            DrcStatus::Finished { .. } => rgb(colors::DRC_PASSED).into(),
         };
 
         div()
@@ -112,21 +114,40 @@ impl Render for DrcPanel {
 }
 
 fn status_label(status: &DrcStatus) -> String {
-    let label = match status {
-        DrcStatus::NotRun => "Not run".to_string(),
-        DrcStatus::Outdated => "Layout changed, run DRC again".to_string(),
-        DrcStatus::Failed(error) => error.clone(),
-        DrcStatus::Finished(results) if results.is_empty() => "No rules to check".to_string(),
-        DrcStatus::Finished(_) => match status.violation_count() {
-            0 => "Passed".to_string(),
-            1 => "1 violation".to_string(),
-            count => format!("{count} violations"),
-        },
+    let (results, elapsed) = match status {
+        DrcStatus::NotRun => return "Not run".to_string(),
+        DrcStatus::Outdated => return "Layout changed, run DRC again".to_string(),
+        DrcStatus::Failed(error) => return error.clone(),
+        DrcStatus::Finished { results, .. } if results.is_empty() => {
+            return "No rules to check".to_string();
+        }
+        DrcStatus::Finished { results, elapsed } => (results, *elapsed),
     };
+    let outcome = match status.violation_count() {
+        0 => "Passed".to_string(),
+        count => counted(count, "violation"),
+    };
+    let mut parts = vec![
+        outcome,
+        counted(results.len(), "rule"),
+        format_duration(elapsed),
+    ];
     if status.has_skipped() {
-        format!("{label}, some polygons skipped")
-    } else {
-        label
+        parts.push("some polygons skipped".to_string());
+    }
+    parts.join(" · ")
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
+fn format_duration(duration: Duration) -> String {
+    match duration.as_secs_f64() * 1000. {
+        ms if ms < 1. => "<1 ms".to_string(),
+        ms if ms < 999.5 => format!("{ms:.0} ms"),
+        ms => format!("{:.2} s", ms / 1000.),
     }
 }
 
@@ -135,21 +156,42 @@ mod tests {
     use super::*;
 
     fn finished(skipped: usize) -> DrcStatus {
-        DrcStatus::Finished(vec![RuleResult {
-            name: "POLY.1".into(),
+        let result = |name: &str, skipped| RuleResult {
+            name: name.into(),
             violations: vec![],
             skipped,
-        }])
+        };
+        DrcStatus::Finished {
+            results: vec![result("POLY.1", skipped), result("POLY.2", 0)],
+            elapsed: Duration::from_millis(38),
+        }
     }
 
     #[test]
     fn labels_describe_the_status() {
         assert_eq!(status_label(&DrcStatus::NotRun), "Not run");
+        let no_rules = DrcStatus::Finished {
+            results: vec![],
+            elapsed: Duration::ZERO,
+        };
+        assert_eq!(status_label(&no_rules), "No rules to check");
+        assert_eq!(status_label(&finished(0)), "Passed · 2 rules · 38 ms");
         assert_eq!(
-            status_label(&DrcStatus::Finished(vec![])),
-            "No rules to check"
+            status_label(&finished(2)),
+            "Passed · 2 rules · 38 ms · some polygons skipped"
         );
-        assert_eq!(status_label(&finished(0)), "Passed");
-        assert_eq!(status_label(&finished(2)), "Passed, some polygons skipped");
+    }
+
+    #[test]
+    fn counts_are_pluralized() {
+        assert_eq!(counted(1, "violation"), "1 violation");
+        assert_eq!(counted(12, "violation"), "12 violations");
+    }
+
+    #[test]
+    fn durations_use_a_fitting_unit() {
+        assert_eq!(format_duration(Duration::from_micros(300)), "<1 ms");
+        assert_eq!(format_duration(Duration::from_micros(999_700)), "1.00 s");
+        assert_eq!(format_duration(Duration::from_millis(1250)), "1.25 s");
     }
 }

@@ -24,7 +24,7 @@ use gpui_kit::{
     TaskExt, Window, WindowBounds, WindowOptions, application, div, px, rgb, size,
 };
 
-use gpui_kit::component::{Theme, ThemeMode, h_resizable, resizable_panel};
+use gpui_kit::component::{h_resizable, resizable_panel};
 
 use crate::leftmenu::LeftMenu;
 use crate::leftmenu::cell_selector::CellSelector;
@@ -55,7 +55,7 @@ impl Render for Root {
                     h_resizable("main-split")
                         .child(
                             resizable_panel()
-                                .size(px(200.))
+                                .size(px(240.))
                                 .size_range(px(140.)..px(480.))
                                 .child(self.left_menu.clone()),
                         )
@@ -88,7 +88,7 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
+            colors::apply_theme(cx);
             let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
@@ -114,6 +114,7 @@ fn main() {
                     let properties = cx.new(|cx| Properties::new(cell_view.clone(), cx));
                     let drc_panel = cx.new(|cx| DrcPanel::new(cell_view.clone(), cx));
                     let left_menu = cx.new(|_| LeftMenu {
+                        cell_view: cell_view.clone(),
                         cell_selector,
                         properties,
                         drc_panel,

@@ -3,20 +3,21 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use gds::{Library, Rect};
 use gpui_kit::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, HoverListenerMode, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, StatefulInteractiveElement, Styled, Window, canvas, div,
+    Render, ScrollEvent, StatefulInteractiveElement, Styled, Task, Window, canvas, div,
     prelude::IntoElement, px,
 };
 
 use crate::{
     action::{Action, HistoryEntry},
     drc::DrcStatus,
-    grid, labels,
+    grid, labels, layers,
     painter::{self, Overlay},
     toolbar::Tool,
     viewport::Viewport,
@@ -25,6 +26,7 @@ use crate::{
 
 pub const SAVE_PATH: &str = "./AND2_X1.gds";
 const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
+const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const PAN_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 
@@ -37,6 +39,7 @@ pub struct CellView {
     selected: HashSet<usize>,
     hovered: Option<usize>,
     hidden_layers: HashSet<i16>,
+    show_labels: bool,
     selected_layers: HashSet<i16>,
     cursor: Option<gds::Point>,
     move_anchor: Option<gds::Point>,
@@ -45,6 +48,8 @@ pub struct CellView {
     extents: Rect,
     drc: DrcStatus,
     hidden_rules: HashSet<String>,
+    violations_lit: bool,
+    blink: Option<Task<()>>,
 
     start_mouse: Option<Point<Pixels>>,
     press_position: Option<Point<Pixels>>,
@@ -70,7 +75,8 @@ impl CellView {
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
             hovered: None,
-            hidden_layers: HashSet::new(),
+            hidden_layers: HashSet::from(layers::HIDDEN_BY_DEFAULT),
+            show_labels: true,
             selected_layers: HashSet::new(),
             cursor: None,
             move_anchor: None,
@@ -79,6 +85,8 @@ impl CellView {
             extents,
             drc: DrcStatus::NotRun,
             hidden_rules: HashSet::new(),
+            violations_lit: true,
+            blink: None,
             start_mouse: None,
             press_position: None,
             panning: false,
@@ -157,6 +165,7 @@ impl CellView {
         self.get_cell(cx)
             .layers()
             .into_iter()
+            .filter(|layer| !layers::HIDDEN_BY_DEFAULT.contains(layer))
             .all(|layer| self.is_layer_visible(layer))
     }
 
@@ -168,8 +177,17 @@ impl CellView {
             self.hovered = None;
             self.move_anchor = None;
         } else {
-            self.hidden_layers.clear();
+            self.hidden_layers = HashSet::from(layers::HIDDEN_BY_DEFAULT);
         }
+        cx.notify();
+    }
+
+    pub fn labels_visible(&self) -> bool {
+        self.show_labels
+    }
+
+    pub fn toggle_labels(&mut self, cx: &mut Context<Self>) {
+        self.show_labels = !self.show_labels;
         cx.notify();
     }
 
@@ -289,7 +307,34 @@ impl CellView {
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
         let db_unit = self.db_unit(cx);
         self.drc = DrcStatus::run(self.get_cell(cx), RULES_PATH, db_unit);
+        self.start_blinking(cx);
         cx.notify();
+    }
+
+    fn start_blinking(&mut self, cx: &mut Context<Self>) {
+        self.violations_lit = true;
+        self.blink = (self.drc.violation_count() > 0).then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK_INTERVAL).await;
+                    let blinking = this.update(cx, |view, cx| view.blink(cx));
+                    if !blinking.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    fn blink(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.drc.violation_count() == 0 {
+            return false;
+        }
+        self.violations_lit = !self.violations_lit;
+        if self.drc.has_visible_violations(&self.hidden_rules) {
+            cx.notify();
+        }
+        true
     }
 
     pub fn drc_status(&self) -> &DrcStatus {
@@ -518,8 +563,13 @@ impl Render for CellView {
             },
             user_unit: library.user_unit,
             snap_step: grid::snap_step(library.db_unit),
+            show_labels: self.show_labels,
         };
-        let violations = self.drc.visible_violations(&self.hidden_rules);
+        let violations = if self.violations_lit {
+            self.drc.visible_violations(&self.hidden_rules)
+        } else {
+            vec![]
+        };
         let user_unit = library.user_unit;
         let snap_step = overlay.snap_step;
 
@@ -604,6 +654,6 @@ impl Render for CellView {
                 )
                 .size_full(),
             )
-            .child(zoom_controls(cx))
+            .child(zoom_controls(self.labels_visible(), cx))
     }
 }

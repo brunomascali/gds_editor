@@ -7,6 +7,18 @@ pimplant = 5
 poly = 9
 contact = 10
 metal1 = 11
+via1 = 12
+metal2 = 13
+via2 = 14
+metal3 = 15
+via3 = 16
+metal4 = 17
+via4 = 18
+metal5 = 19
+via5 = 20
+metal6 = 21
+via6 = 22
+metal7 = 23
 
 [derived]
 gate = { and = ["poly", "active"] }
@@ -17,6 +29,18 @@ active_outside_well = { not = ["active", "well"] }
 active_or_poly = { or = ["active", "poly"] }
 contact_landing = { or = ["active_or_poly", "metal1"] }
 contact_outside_landing = { not = ["contact", "contact_landing"] }
+via1_outside_metal1 = { not = ["via1", "metal1"] }
+via1_outside_metal2 = { not = ["via1", "metal2"] }
+via2_outside_metal2 = { not = ["via2", "metal2"] }
+via2_outside_metal3 = { not = ["via2", "metal3"] }
+via3_outside_metal3 = { not = ["via3", "metal3"] }
+via3_outside_metal4 = { not = ["via3", "metal4"] }
+via4_outside_metal4 = { not = ["via4", "metal4"] }
+via4_outside_metal5 = { not = ["via4", "metal5"] }
+via5_outside_metal5 = { not = ["via5", "metal5"] }
+via5_outside_metal6 = { not = ["via5", "metal6"] }
+via6_outside_metal6 = { not = ["via6", "metal6"] }
+via6_outside_metal7 = { not = ["via6", "metal7"] }
 
 [[rules]]
 name = "POLY.1"
@@ -249,3 +273,507 @@ name = "CONTACT.7"
 type = "space"
 layers = ["contact", "field_poly"]
 min = "90nm"
+
+[[rules]]
+name = "METAL1.1"
+type = "width"
+layer = "metal1"
+min = "65nm"
+
+[[rules]]
+name = "METAL1.2"
+type = "space"
+layer = "metal1"
+min = "65nm"
+
+[[rules]]
+name = "METAL1.3"
+type = "enclosure"
+layer = "metal1"
+around = "contact"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METAL1.4"
+type = "enclosure"
+layer = "metal1"
+around = "via1"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METAL1.5"
+type = "space"
+layer = "metal1"
+wider_than = "90nm"
+longer_than = "900nm"
+min = "90nm"
+
+[[rules]]
+name = "METAL1.6"
+type = "space"
+layer = "metal1"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METAL1.7"
+type = "space"
+layer = "metal1"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METAL1.8"
+type = "space"
+layer = "metal1"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "METAL1.9"
+type = "space"
+layer = "metal1"
+wider_than = "1500nm"
+longer_than = "4um"
+min = "1500nm"
+
+[[rules]]
+name = "VIA1.1"
+type = "width"
+layer = "via1"
+min = "65nm"
+
+[[rules]]
+name = "VIA1.2"
+type = "space"
+layer = "via1"
+min = "75nm"
+
+[[rules]]
+name = "VIA1.3"
+type = "width"
+layer = "via1_outside_metal1"
+max = "0nm"
+
+[[rules]]
+name = "VIA1.4"
+type = "width"
+layer = "via1_outside_metal2"
+max = "0nm"
+
+[[rules]]
+name = "METALINT.1 metal2"
+type = "width"
+layer = "metal2"
+min = "70nm"
+
+[[rules]]
+name = "METALINT.1 metal3"
+type = "width"
+layer = "metal3"
+min = "70nm"
+
+[[rules]]
+name = "METALINT.2 metal2"
+type = "space"
+layer = "metal2"
+min = "70nm"
+
+[[rules]]
+name = "METALINT.2 metal3"
+type = "space"
+layer = "metal3"
+min = "70nm"
+
+[[rules]]
+name = "METALINT.3 metal2 around via1"
+type = "enclosure"
+layer = "metal2"
+around = "via1"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METALINT.4 metal2 around via2"
+type = "enclosure"
+layer = "metal2"
+around = "via2"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METALINT.4 metal3 around via2"
+type = "enclosure"
+layer = "metal3"
+around = "via2"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METALINT.4 metal3 around via3"
+type = "enclosure"
+layer = "metal3"
+around = "via3"
+sides = "opposite"
+min = "35nm"
+
+[[rules]]
+name = "METALINT.5 metal2"
+type = "space"
+layer = "metal2"
+wider_than = "90nm"
+longer_than = "900nm"
+min = "90nm"
+
+[[rules]]
+name = "METALINT.5 metal3"
+type = "space"
+layer = "metal3"
+wider_than = "90nm"
+longer_than = "900nm"
+min = "90nm"
+
+[[rules]]
+name = "METALINT.6 metal2"
+type = "space"
+layer = "metal2"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METALINT.6 metal3"
+type = "space"
+layer = "metal3"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METALINT.7 metal2"
+type = "space"
+layer = "metal2"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METALINT.7 metal3"
+type = "space"
+layer = "metal3"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METALINT.8 metal2"
+type = "space"
+layer = "metal2"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "METALINT.8 metal3"
+type = "space"
+layer = "metal3"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "METALINT.9 metal2"
+type = "space"
+layer = "metal2"
+wider_than = "1500nm"
+longer_than = "4um"
+min = "1500nm"
+
+[[rules]]
+name = "METALINT.9 metal3"
+type = "space"
+layer = "metal3"
+wider_than = "1500nm"
+longer_than = "4um"
+min = "1500nm"
+
+[[rules]]
+name = "VIA2.1"
+type = "width"
+layer = "via2"
+min = "70nm"
+
+[[rules]]
+name = "VIA2.2"
+type = "space"
+layer = "via2"
+min = "85nm"
+
+[[rules]]
+name = "VIA2.3"
+type = "width"
+layer = "via2_outside_metal2"
+max = "0nm"
+
+[[rules]]
+name = "VIA2.4"
+type = "width"
+layer = "via2_outside_metal3"
+max = "0nm"
+
+[[rules]]
+name = "VIA3.1"
+type = "width"
+layer = "via3"
+min = "70nm"
+
+[[rules]]
+name = "VIA3.2"
+type = "space"
+layer = "via3"
+min = "85nm"
+
+[[rules]]
+name = "VIA3.3"
+type = "width"
+layer = "via3_outside_metal3"
+max = "0nm"
+
+[[rules]]
+name = "VIA3.4"
+type = "width"
+layer = "via3_outside_metal4"
+max = "0nm"
+
+[[rules]]
+name = "METALSMG.1 metal4"
+type = "width"
+layer = "metal4"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.1 metal5"
+type = "width"
+layer = "metal5"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.1 metal6"
+type = "width"
+layer = "metal6"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.2 metal4"
+type = "space"
+layer = "metal4"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.2 metal5"
+type = "space"
+layer = "metal5"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.2 metal6"
+type = "space"
+layer = "metal6"
+min = "140nm"
+
+[[rules]]
+name = "METALSMG.3 metal4 around via3"
+type = "enclosure"
+layer = "metal4"
+around = "via3"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.3 metal4 around via4"
+type = "enclosure"
+layer = "metal4"
+around = "via4"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.3 metal5 around via4"
+type = "enclosure"
+layer = "metal5"
+around = "via4"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.3 metal5 around via5"
+type = "enclosure"
+layer = "metal5"
+around = "via5"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.3 metal6 around via5"
+type = "enclosure"
+layer = "metal6"
+around = "via5"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.3 metal6 around via6"
+type = "enclosure"
+layer = "metal6"
+around = "via6"
+sides = "opposite"
+min = "0nm"
+
+[[rules]]
+name = "METALSMG.6 metal4"
+type = "space"
+layer = "metal4"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METALSMG.6 metal5"
+type = "space"
+layer = "metal5"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METALSMG.6 metal6"
+type = "space"
+layer = "metal6"
+wider_than = "270nm"
+longer_than = "300nm"
+min = "270nm"
+
+[[rules]]
+name = "METALSMG.7 metal4"
+type = "space"
+layer = "metal4"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METALSMG.7 metal5"
+type = "space"
+layer = "metal5"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METALSMG.7 metal6"
+type = "space"
+layer = "metal6"
+wider_than = "500nm"
+longer_than = "1.8um"
+min = "500nm"
+
+[[rules]]
+name = "METALSMG.8 metal4"
+type = "space"
+layer = "metal4"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "METALSMG.8 metal5"
+type = "space"
+layer = "metal5"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "METALSMG.8 metal6"
+type = "space"
+layer = "metal6"
+wider_than = "900nm"
+longer_than = "2.7um"
+min = "900nm"
+
+[[rules]]
+name = "VIA4.1"
+type = "width"
+layer = "via4"
+min = "140nm"
+
+[[rules]]
+name = "VIA4.2"
+type = "space"
+layer = "via4"
+min = "160nm"
+
+[[rules]]
+name = "VIA4.3"
+type = "width"
+layer = "via4_outside_metal4"
+max = "0nm"
+
+[[rules]]
+name = "VIA4.4"
+type = "width"
+layer = "via4_outside_metal5"
+max = "0nm"
+
+[[rules]]
+name = "VIA5.1"
+type = "width"
+layer = "via5"
+min = "140nm"
+
+[[rules]]
+name = "VIA5.2"
+type = "space"
+layer = "via5"
+min = "160nm"
+
+[[rules]]
+name = "VIA5.3"
+type = "width"
+layer = "via5_outside_metal5"
+max = "0nm"
+
+[[rules]]
+name = "VIA5.4"
+type = "width"
+layer = "via5_outside_metal6"
+max = "0nm"
+
+[[rules]]
+name = "VIA6.1"
+type = "width"
+layer = "via6"
+min = "140nm"
+
+[[rules]]
+name = "VIA6.2"
+type = "space"
+layer = "via6"
+min = "160nm"
+
+[[rules]]
+name = "VIA6.3"
+type = "width"
+layer = "via6_outside_metal6"
+max = "0nm"
+
+[[rules]]
+name = "VIA6.4"
+type = "width"
+layer = "via6_outside_metal7"
+max = "0nm"

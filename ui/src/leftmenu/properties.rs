@@ -1,4 +1,4 @@
-use gds::Boundary;
+use gds::{Boundary, Cell, Element, Point};
 use gpui_kit::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Window, component::ActiveTheme,
     div, px, rgb,
@@ -33,33 +33,64 @@ impl Render for Properties {
             .gap_2()
             .text_size(px(13.));
 
-        let Some(boundary) = cell_view.selected_boundary(cx) else {
-            let message = match cell_view.selected_count() {
-                0 => "No polygon selected".to_string(),
-                count => format!("{count} polygons selected"),
-            };
-            return content.text_color(muted).child(message);
+        let db_unit = cell_view.db_unit(cx);
+        let properties = match (cell_view.selected_boundary(cx), cell_view.selected_count()) {
+            (Some(boundary), _) => boundary_properties(boundary, db_unit).to_vec(),
+            (None, 0) => cell_properties(cell_view.get_cell(cx), db_unit),
+            (None, count) => {
+                return content
+                    .text_color(muted)
+                    .child(format!("{count} polygons selected"));
+            }
         };
 
-        content.children(
-            boundary_properties(boundary, cell_view.db_unit(cx))
-                .into_iter()
-                .map(|(label, value)| {
+        content.children(properties.into_iter().map(|(label, value)| {
+            div()
+                .flex()
+                .justify_between()
+                .gap_2()
+                .child(div().flex_shrink_0().text_color(muted).child(label))
+                .child(
                     div()
-                        .flex()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().flex_shrink_0().text_color(muted).child(label))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(rgb(colors::SELECTION))
-                                .child(value),
-                        )
-                }),
-        )
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(colors::SELECTION))
+                        .child(value),
+                )
+        }))
     }
+}
+
+fn cell_properties(cell: &Cell, db_unit: f64) -> Vec<(&'static str, String)> {
+    let count = |matches: fn(&Element) -> bool| {
+        let count = cell.elements.iter().filter(|e| matches(e)).count();
+        count.to_string()
+    };
+    let mut properties = vec![];
+    if let Some((width, height)) = cell_size(cell) {
+        properties.push(("Width", format_length(width, db_unit)));
+        properties.push(("Height", format_length(height, db_unit)));
+    }
+    properties.push(("Polygons", count(|e| matches!(e, Element::Boundary(_)))));
+    properties.push(("Labels", count(|e| matches!(e, Element::Text(_)))));
+    properties.push(("Layers", cell.layers().len().to_string()));
+    properties
+}
+
+fn cell_size(cell: &Cell) -> Option<(f64, f64)> {
+    let points = || {
+        cell.elements.iter().flat_map(|element| match element {
+            Element::Boundary(boundary) => boundary.coordinates.as_slice(),
+            Element::Path(path) => path.coordinates.as_slice(),
+            _ => &[],
+        })
+    };
+    let span = |axis: fn(&Point) -> i32| {
+        let min = points().map(axis).min()?;
+        let max = points().map(axis).max()?;
+        Some(max as f64 - min as f64)
+    };
+    Some((span(|p| p.x)?, span(|p| p.y)?))
 }
 
 fn boundary_properties(boundary: &Boundary, db_unit: f64) -> [(&'static str, String); 5] {
@@ -76,7 +107,40 @@ fn boundary_properties(boundary: &Boundary, db_unit: f64) -> [(&'static str, Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gds::Point;
+
+    #[test]
+    fn properties_of_a_cell() {
+        let polygon = |layer, (x0, y0), (x1, y1)| {
+            Element::Boundary(Boundary {
+                layer,
+                coordinates: vec![Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1)],
+                ..Default::default()
+            })
+        };
+        let cell = Cell {
+            name: "TOP".into(),
+            elements: vec![
+                polygon(9, (1000, 500), (2000, 1500)),
+                polygon(11, (1500, 500), (4000, 1000)),
+                Element::Text(gds::Text::default()),
+            ],
+        };
+        assert_eq!(
+            cell_properties(&cell, 1e-10),
+            [
+                ("Width", "0.3000 µm".to_string()),
+                ("Height", "0.1000 µm".to_string()),
+                ("Polygons", "2".to_string()),
+                ("Labels", "1".to_string()),
+                ("Layers", "3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_cell_has_no_size() {
+        assert_eq!(cell_size(&Cell::default()), None);
+    }
 
     #[test]
     fn properties_of_a_contact() {

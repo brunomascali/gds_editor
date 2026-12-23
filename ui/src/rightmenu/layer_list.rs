@@ -1,10 +1,16 @@
 use gpui_kit::{
-    ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
-    prelude::FluentBuilder, px, rgb,
+    ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    component::ActiveTheme, div, prelude::FluentBuilder, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors, layers, visibility_toggle::visibility_toggle};
+use crate::{
+    cell_view::CellView,
+    colors,
+    layers::{self, LayerStyle},
+    painter,
+    visibility_toggle::visibility_toggle,
+};
 
 const HIDDEN_OPACITY: f32 = 0.45;
 
@@ -54,12 +60,14 @@ impl LayerList {
         } else {
             colors::ROW_HOVER
         };
+        let group = SharedString::from(format!("layer_row_group_{layer}"));
         let row_view = self.cell_view.clone();
         let opacity = if visible { 1. } else { HIDDEN_OPACITY };
         let cell_view = self.cell_view.clone();
 
         div()
             .id(format!("layer_row_{layer}"))
+            .group(group.clone())
             .cursor_pointer()
             .when(selected, |row| row.bg(rgb(colors::ROW_SELECTED)))
             .hover(move |row| row.bg(rgb(hover_color)))
@@ -78,14 +86,7 @@ impl LayerList {
             .gap_2()
             .text_size(px(13.))
             .text_color(rgb(colors::SELECTION))
-            .child(
-                div()
-                    .size(px(14.))
-                    .flex_shrink_0()
-                    .rounded(px(3.))
-                    .bg(colors::layer_color(layer))
-                    .opacity(opacity),
-            )
+            .child(swatch(layer).opacity(opacity))
             .child(
                 div()
                     .flex_1()
@@ -101,14 +102,48 @@ impl LayerList {
                     .child(layer.to_string()),
             )
             .child(
-                visibility_toggle(format!("toggle_layer_visibility_{layer}"), visible, cx)
-                    .tooltip(if visible { "Hide layer" } else { "Show layer" })
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        cell_view.update(cx, |view, cx| view.toggle_layer(layer, cx))
-                    }),
+                div()
+                    .flex_shrink_0()
+                    .when(visible, |toggle| {
+                        toggle
+                            .invisible()
+                            .group_hover(group, |toggle| toggle.visible())
+                    })
+                    .child(
+                        visibility_toggle(format!("toggle_layer_visibility_{layer}"), visible, cx)
+                            .tooltip(if visible { "Hide layer" } else { "Show layer" })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                cell_view.update(cx, |view, cx| view.toggle_layer(layer, cx))
+                            }),
+                    ),
             )
     }
+}
+
+fn swatch(layer: i16) -> Div {
+    let style = layers::style(layer);
+    let outline = colors::layer_outline_color(layer, false);
+
+    div()
+        .w(px(24.))
+        .h(px(16.))
+        .flex_shrink_0()
+        .border_1()
+        .border_color(outline)
+        .when(style == LayerStyle::Dashed, |swatch| swatch.border_dashed())
+        .when_some(colors::layer_fill_color(layer, false), |swatch, fill| {
+            swatch.bg(fill)
+        })
+        .when(style == LayerStyle::Cut, |swatch| {
+            swatch.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| painter::paint_cross(window, bounds, outline),
+                )
+                .size_full(),
+            )
+        })
 }
 
 impl Render for LayerList {

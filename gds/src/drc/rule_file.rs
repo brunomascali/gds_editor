@@ -7,7 +7,7 @@ use std::{
 use serde::Deserialize;
 
 use super::{
-    Relation, Rule,
+    Relation, Rule, Sides, Wide,
     derived::{self, Derivation, DerivedLayer},
 };
 use crate::{Cell, IntoDbUnits, Length};
@@ -54,6 +54,8 @@ enum RuleDefinition {
         around: String,
         min: Option<Length>,
         max: Option<Length>,
+        #[serde(default)]
+        sides: Sides,
     },
     Overlap {
         name: String,
@@ -69,6 +71,8 @@ struct SpaceDefinition {
     name: String,
     layers: (String, String),
     min: Length,
+    wider_than: Option<Length>,
+    longer_than: Option<Length>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +82,8 @@ struct SpaceFields {
     layer: Option<String>,
     layers: Option<(String, String)>,
     min: Length,
+    wider_than: Option<Length>,
+    longer_than: Option<Length>,
 }
 
 impl TryFrom<SpaceFields> for SpaceDefinition {
@@ -94,10 +100,19 @@ impl TryFrom<SpaceFields> for SpaceDefinition {
                 ));
             }
         };
+        let wide = fields.wider_than.is_some() || fields.longer_than.is_some();
+        if wide && layers.0 != layers.1 {
+            return Err(format!(
+                "rule \"{}\" can use wider_than and longer_than on a single layer only",
+                fields.name
+            ));
+        }
         Ok(Self {
             name: fields.name,
             layers,
             min: fields.min,
+            wider_than: fields.wider_than,
+            longer_than: fields.longer_than,
         })
     }
 }
@@ -153,6 +168,8 @@ impl RuleFile {
                     layers: (self.layers[first], self.layers[second]),
                     min: min.map(|min| min.into_db_units(db_unit)),
                     max: max.map(|max| max.into_db_units(db_unit)),
+                    sides: rule.sides(),
+                    wide: rule.wide(db_unit),
                 }
             })
             .collect()
@@ -204,6 +221,24 @@ impl RuleDefinition {
             | Self::Overlap { min, max, .. } => (*min, *max),
             Self::Space(SpaceDefinition { min, .. }) => (Some(*min), None),
         }
+    }
+
+    fn sides(&self) -> Sides {
+        match self {
+            Self::Enclosure { sides, .. } => *sides,
+            _ => Sides::All,
+        }
+    }
+
+    fn wide(&self, db_unit: f64) -> Option<Wide> {
+        let Self::Space(space) = self else {
+            return None;
+        };
+        let limit = |length: Option<Length>| length.map_or(0, |l| l.into_db_units(db_unit));
+        (space.wider_than.is_some() || space.longer_than.is_some()).then(|| Wide {
+            wider_than: limit(space.wider_than),
+            longer_than: limit(space.longer_than),
+        })
     }
 
     fn check_limits(&self) -> Result<(), String> {
@@ -409,6 +444,35 @@ mod tests {
             error("type = \"width\"\nlayer = \"poly\"\nmin = \"1um\"\nmax = \"65nm\""),
             "rule \"R\" has min above max"
         );
+    }
+
+    #[test]
+    fn enclosure_can_ask_for_opposite_sides() {
+        let text = "type = \"enclosure\"\nlayer = \"active\"\naround = \"poly\"\nmin = \"5nm\"";
+        let sides =
+            |extra: &str| with_rule(&format!("{text}\n{extra}")).map(|f| f.rules(DB_UNIT)[0].sides);
+        assert_eq!(sides("").unwrap(), Sides::All);
+        assert_eq!(sides("sides = \"all\"").unwrap(), Sides::All);
+        assert_eq!(sides("sides = \"opposite\"").unwrap(), Sides::Opposite);
+        assert!(sides("sides = \"left\"").is_err());
+    }
+
+    #[test]
+    fn space_can_apply_to_wide_shapes_only() {
+        let text = "type = \"space\"\nmin = \"90nm\"\nwider_than = \"90nm\"";
+        let file = with_rule(&format!(
+            "{text}\nlayer = \"poly\"\nlonger_than = \"0.9um\""
+        ))
+        .unwrap();
+        assert_eq!(
+            file.rules(DB_UNIT)[0].wide,
+            Some(Wide {
+                wider_than: 900,
+                longer_than: 9000
+            })
+        );
+        let two = error(&format!("{text}\nlayers = [\"poly\", \"active\"]"));
+        assert!(two.contains("on a single layer only"), "{two}");
     }
 
     #[test]

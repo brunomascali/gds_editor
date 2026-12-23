@@ -1,4 +1,14 @@
 const OUTLINE_LAYER: i16 = 235;
+pub const HIDDEN_BY_DEFAULT: [i16; 1] = [63];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LayerStyle {
+    Frame,
+    Outlined,
+    Dashed,
+    Filled,
+    Cut,
+}
 
 pub fn name(layer: i16) -> String {
     match freepdk45(layer) {
@@ -11,8 +21,14 @@ pub fn color(layer: i16) -> Option<u32> {
     freepdk45(layer).map(|(_, color)| color)
 }
 
-pub fn is_filled(layer: i16) -> bool {
-    layer != OUTLINE_LAYER
+pub fn style(layer: i16) -> LayerStyle {
+    match layer {
+        OUTLINE_LAYER => LayerStyle::Frame,
+        2 | 3 => LayerStyle::Outlined,
+        4..=8 => LayerStyle::Dashed,
+        10 | 12 | 14 | 16 | 18 | 20 | 22 | 24 | 26 | 28 => LayerStyle::Cut,
+        _ => LayerStyle::Filled,
+    }
 }
 
 fn freepdk45(layer: i16) -> Option<(&'static str, u32)> {
@@ -64,6 +80,25 @@ mod tests {
         assert_eq!((name(3).as_str(), color(3)), ("nwell", Some(0x00cc66)));
         assert_eq!((name(10).as_str(), color(10)), ("contact", Some(0x802626)));
         assert_eq!((name(29).as_str(), color(29)), ("metal10", Some(0xff8000)));
+    }
+
+    #[test]
+    fn layers_sharing_a_color_have_different_styles() {
+        for (first, second, third) in [(1, 3, 4), (13, 2, 5)] {
+            assert_eq!(style(first), LayerStyle::Filled);
+            assert_eq!(style(second), LayerStyle::Outlined);
+            assert_eq!(style(third), LayerStyle::Dashed);
+        }
+    }
+
+    #[test]
+    fn contacts_and_vias_are_drawn_on_top() {
+        for layer in 1..=29 {
+            let name = name(layer);
+            let is_cut = name == "contact" || name.starts_with("via");
+            assert_eq!(style(layer) == LayerStyle::Cut, is_cut, "{name}");
+            assert!(style(layer) <= LayerStyle::Cut);
+        }
     }
 
     #[test]

@@ -1,5 +1,17 @@
-use super::{EdgeRelation, Relation};
-use crate::{DbUnits, IntoDbUnits};
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use super::{EdgeRelation, Relation, Wide};
+use crate::{DbUnits, IntoDbUnits, Orientation};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sides {
+    #[default]
+    All,
+    Opposite,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
@@ -8,6 +20,8 @@ pub struct Rule {
     pub layers: (i16, i16),
     pub min: Option<i32>,
     pub max: Option<i32>,
+    pub sides: Sides,
+    pub wide: Option<Wide>,
 }
 
 impl Rule {
@@ -18,6 +32,8 @@ impl Rule {
             layers: (layer, layer),
             min: Some(min.into_db_units(db_unit)),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -34,6 +50,8 @@ impl Rule {
             layers: (first_layer, second_layer),
             min: Some(min.into_db_units(db_unit)),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -50,6 +68,8 @@ impl Rule {
             layers: (layer, past_layer),
             min: Some(min.into_db_units(db_unit)),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -66,6 +86,8 @@ impl Rule {
             layers: (layer, around_layer),
             min: Some(min.into_db_units(db_unit)),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -82,6 +104,8 @@ impl Rule {
             layers: (first_layer, second_layer),
             min: Some(min.into_db_units(db_unit)),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -89,6 +113,58 @@ impl Rule {
         !self.applies_to(relation)
             || self.min.is_none_or(|min| relation.distance >= min)
                 && self.max.is_none_or(|max| relation.distance <= max)
+    }
+
+    pub fn violations<'a, Elements: Ord>(
+        &self,
+        relations: &'a [(Elements, EdgeRelation)],
+    ) -> Vec<&'a (Elements, EdgeRelation)> {
+        let failed = relations
+            .iter()
+            .filter(|(_, relation)| !self.check(relation));
+        if self.sides == Sides::All {
+            return failed.collect();
+        }
+
+        let mut by_elements: BTreeMap<&Elements, Vec<_>> = BTreeMap::new();
+        for entry in failed {
+            by_elements.entry(&entry.0).or_default().push(entry);
+        }
+        by_elements
+            .into_values()
+            .flat_map(|failed| {
+                let count = |orientation| {
+                    failed
+                        .iter()
+                        .filter(|(_, relation)| relation.second.orientation() == Some(orientation))
+                        .count()
+                };
+                let vertical = count(Orientation::Vertical);
+                let horizontal = count(Orientation::Horizontal);
+                let judged = if vertical <= horizontal {
+                    Orientation::Vertical
+                } else {
+                    Orientation::Horizontal
+                };
+                failed.into_iter().filter(move |(_, relation)| {
+                    relation.distance < 0 || relation.second.orientation() == Some(judged)
+                })
+            })
+            .collect()
+    }
+
+    pub fn on_opposite_sides(self) -> Self {
+        Self {
+            sides: Sides::Opposite,
+            ..self
+        }
+    }
+
+    pub fn for_wide(self, wide: Wide) -> Self {
+        Self {
+            wide: Some(wide),
+            ..self
+        }
     }
 
     pub fn with_max(self, max: impl IntoDbUnits, db_unit: f64) -> Self {
@@ -130,6 +206,8 @@ mod tests {
             layers,
             min: Some(650),
             max: None,
+            sides: Sides::All,
+            wide: None,
         }
     }
 
@@ -197,6 +275,71 @@ mod tests {
         assert!(!rule.check(&width(649, (11, 11))));
         assert!(rule.check(&width(650, (11, 11))));
         assert!(rule.check(&width(651, (11, 11))));
+    }
+
+    #[test]
+    fn opposite_sides_need_only_one_good_pair() {
+        let rule = Rule::enclosure("E", 11, 10, DbUnits(35), DB_UNIT).on_opposite_sides();
+        let sides = |left: i32, right: i32, bottom: i32, top: i32| {
+            let edge = |a: (i32, i32), b: (i32, i32), layer| {
+                Edge::from_vertices(Point::new(a.0, a.1), Point::new(b.0, b.1), layer)
+            };
+            let around = |outer, inner| EdgeRelation::new(outer, inner, Relation::Enclosure);
+            let relations = [
+                around(edge((-left, 65), (-left, 0), 11), edge((0, 65), (0, 0), 10)),
+                around(
+                    edge((65 + right, 0), (65 + right, 65), 11),
+                    edge((65, 0), (65, 65), 10),
+                ),
+                around(
+                    edge((0, -bottom), (65, -bottom), 11),
+                    edge((0, 0), (65, 0), 10),
+                ),
+                around(
+                    edge((65, 65 + top), (0, 65 + top), 11),
+                    edge((65, 65), (0, 65), 10),
+                ),
+            ]
+            .map(|relation| (1, relation));
+            let mut distances: Vec<_> = rule
+                .violations(&relations)
+                .iter()
+                .map(|(_, relation)| relation.distance)
+                .collect();
+            distances.sort_unstable();
+            distances
+        };
+        assert!(sides(35, 40, 0, 0).is_empty());
+        assert!(sides(0, 10, 35, 35).is_empty());
+        assert_eq!(sides(35, 10, 35, 20), [10]);
+        assert_eq!(sides(0, 10, 35, 20), [20]);
+        assert_eq!(sides(35, 35, -5, 0), [-5]);
+    }
+
+    #[test]
+    fn opposite_sides_are_judged_per_polygon() {
+        let rule = Rule::enclosure("E", 11, 10, DbUnits(35), DB_UNIT).on_opposite_sides();
+        let flush = |vertical: bool| {
+            let end = if vertical {
+                Point::new(0, 65)
+            } else {
+                Point::new(65, 0)
+            };
+            EdgeRelation::new(
+                Edge::from_vertices(Point::new(0, 0), end, 11),
+                Edge::from_vertices(Point::new(0, 0), end, 10),
+                Relation::Enclosure,
+            )
+        };
+        assert!(
+            rule.violations(&[(1, flush(true)), (2, flush(false))])
+                .is_empty()
+        );
+        assert_eq!(
+            rule.violations(&[(1, flush(true)), (1, flush(false))])
+                .len(),
+            1
+        );
     }
 
     #[test]

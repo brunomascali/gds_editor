@@ -1,12 +1,14 @@
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window,
     assets::IconName,
     component::{
         ActiveTheme, Disableable, Selectable, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         toolbar::Toolbar as KitToolbar,
     },
-    div, px, rgb,
+    div,
+    prelude::FluentBuilder,
+    px, rgb,
 };
 
 use crate::{
@@ -42,10 +44,12 @@ impl Toolbar {
         cx: &Context<Self>,
     ) -> Button {
         let cell_view = self.cell_view.clone();
+        let active = self.cell_view.read(cx).tool() == tool;
 
         toolbar_button(id, label, icon)
+            .when(active, |button| button.custom(active_style(cx)))
             .tooltip(tooltip)
-            .selected(self.cell_view.read(cx).tool() == tool)
+            .selected(active)
             .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| view.set_tool(tool, cx)))
     }
 
@@ -65,6 +69,15 @@ impl Toolbar {
     }
 }
 
+fn active_style(cx: &App) -> ButtonCustomVariant {
+    let accent = rgb(colors::ACCENT).into();
+    ButtonCustomVariant::new(cx)
+        .color(accent)
+        .foreground(rgb(colors::ACCENT_TEXT).into())
+        .hover(accent)
+        .active(accent)
+}
+
 fn toolbar_button(id: &'static str, label: &'static str, icon: IconName) -> Button {
     Button::new(id).ghost().icon(icon).label(label)
 }
@@ -75,7 +88,7 @@ fn divider() -> impl IntoElement {
         .w(px(1.))
         .h(px(18.))
         .mx(px(6.))
-        .bg(rgb(colors::GRID))
+        .bg(rgb(colors::BORDER))
 }
 
 impl Render for Toolbar {
@@ -124,14 +137,6 @@ impl Render for Toolbar {
                         )
                         .disabled(true),
                     )
-                    .content(divider())
-                    .child(self.action_button(
-                        "run-drc",
-                        "Run DRC",
-                        IconName::Play,
-                        "Check the current cell against the design rules",
-                        |view, cx| view.run_drc(cx),
-                    ))
                     .content(divider())
                     .child(
                         self.action_button(

@@ -1,7 +1,7 @@
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, Styled,
     component::{
-        Sizable,
+        Selectable, Sizable,
         button::{Button, ButtonVariants},
     },
     div, px, rgb,
@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use crate::{cell_view::CellView, colors};
 
-pub fn zoom_controls(cx: &mut Context<CellView>) -> impl IntoElement + use<> {
+pub fn zoom_controls(labels_visible: bool, cx: &mut Context<CellView>) -> impl IntoElement + use<> {
     div()
         .id("zoom-controls")
         .absolute()
@@ -23,7 +23,7 @@ pub fn zoom_controls(cx: &mut Context<CellView>) -> impl IntoElement + use<> {
         .p(px(4.))
         .rounded(px(6.))
         .border_1()
-        .border_color(rgb(colors::GRID))
+        .border_color(rgb(colors::BORDER))
         .bg(rgb(colors::TOOLBAR))
         .child(zoom_button("zoom-out", "-", CellView::zoom_out, cx))
         .child(zoom_button(
@@ -33,6 +33,15 @@ pub fn zoom_controls(cx: &mut Context<CellView>) -> impl IntoElement + use<> {
             cx,
         ))
         .child(zoom_button("zoom-in", "+", CellView::zoom_in, cx))
+        .child(
+            zoom_button("toggle-labels", "Labels", CellView::toggle_labels, cx)
+                .selected(labels_visible)
+                .tooltip(if labels_visible {
+                    "Hide labels"
+                } else {
+                    "Show labels"
+                }),
+        )
 }
 
 fn zoom_button(

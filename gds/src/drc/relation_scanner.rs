@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::{EdgeRelation, enclosure, extension, overlap, space};
+use super::{EdgeRelation, Wide, enclosure, extension, overlap, space, wide};
 use crate::{BooleanOperation, Boundary, Cell, Edge, IntoDbUnits, combine};
 
 pub struct RelationScanner<'a> {
@@ -64,6 +64,46 @@ impl<'a> RelationScanner<'a> {
                         .filter(|space| seen.insert(unordered_edges(space)))
                         .map(|space| ((a.index, b.index), space)),
                 );
+            }
+        }
+        scan
+    }
+
+    pub fn wide_spaces(&self, layer: i16, wide: Wide) -> Scan<(usize, usize)> {
+        let mut scan = Scan::default();
+        let shapes = self.shapes(layer, &mut scan.unsupported);
+        let merged: Vec<_> = combine(
+            shapes.iter().map(|shape| shape.boundary),
+            [],
+            BooleanOperation::Or,
+            layer,
+        )
+        .into_iter()
+        .map(|boundary| {
+            let edges = boundary.edges();
+            let wide = wide::wide_edges(&boundary, &edges, wide);
+            (boundary, edges, wide)
+        })
+        .collect();
+        let element = |boundary: &Boundary| {
+            shapes
+                .iter()
+                .find(|shape| boundary.encloses(shape.boundary))
+                .map_or(usize::MAX, |shape| shape.index)
+        };
+
+        for (position, a) in merged.iter().enumerate() {
+            for b in &merged[position + 1..] {
+                if a.2.is_empty() || b.2.is_empty() {
+                    continue;
+                }
+                let spaces = wide::wide_spaces((&a.1, &a.2), (&b.1, &b.2), self.max_scan_distance);
+                if spaces.is_empty() {
+                    continue;
+                }
+                let elements = (element(&a.0), element(&b.0));
+                scan.relations
+                    .extend(spaces.into_iter().map(|space| (elements, space)));
             }
         }
         scan
@@ -589,5 +629,74 @@ mod tests {
         assert!(measure(rect(1, 13, 6, 40, 30)).is_empty());
         assert!(measure(rect(1, 20, 0, 30, 10)).is_empty());
         assert!(measure(rect(1, 30, 0, 40, 10)).is_empty());
+    }
+
+    fn wide_spaces(elements: Vec<Element>) -> Vec<((usize, usize), i32, i32)> {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements,
+        };
+        let wide = Wide {
+            wider_than: 90,
+            longer_than: 900,
+        };
+        RelationScanner::new(&cell, Nm(89.), DB_UNIT)
+            .wide_spaces(11, wide)
+            .relations
+            .iter()
+            .map(|(elements, space)| {
+                let [a, b, ..] = space.region();
+                (
+                    *elements,
+                    space.distance,
+                    (a.x - b.x).abs() + (a.y - b.y).abs(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wide_spaces_need_metal_that_is_wide_and_long() {
+        let near = || rect(11, 0, 170, 1000, 270);
+        assert_eq!(
+            wide_spaces(vec![rect(11, 0, 0, 1000, 100), near()]),
+            [((0, 1), 70, 1000)]
+        );
+        assert_eq!(
+            wide_spaces(vec![near(), rect(11, 0, 0, 1000, 100)]),
+            [((1, 0), 70, 1000)]
+        );
+        assert!(wide_spaces(vec![rect(11, 0, 10, 1000, 100), near()]).is_empty());
+        assert!(wide_spaces(vec![rect(11, 0, 0, 900, 100), near()]).is_empty());
+        assert!(wide_spaces(vec![rect(11, 0, 80, 1000, 100), near()]).is_empty());
+    }
+
+    #[test]
+    fn wide_spaces_ignore_narrow_parts_of_wide_metal() {
+        let comb = boundary(
+            11,
+            &[
+                (0, 0),
+                (1000, 0),
+                (1000, 100),
+                (560, 100),
+                (560, 120),
+                (500, 120),
+                (500, 100),
+                (0, 100),
+            ],
+        );
+        let found = wide_spaces(vec![comb, rect(11, 0, 185, 1000, 285)]);
+        assert_eq!(found, [((0, 1), 85, 440), ((0, 1), 85, 500)]);
+    }
+
+    #[test]
+    fn wide_spaces_merge_touching_metal() {
+        let found = wide_spaces(vec![
+            rect(11, 0, 0, 500, 100),
+            rect(11, 500, 0, 1000, 100),
+            rect(11, 0, 170, 1000, 270),
+        ]);
+        assert_eq!(found, [((0, 2), 70, 1000)]);
     }
 }

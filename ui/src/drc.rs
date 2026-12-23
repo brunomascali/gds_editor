@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use gds::{Cell, EdgeRelation, Relation, RelationScanner, Rule, RuleFile};
 
@@ -8,7 +11,10 @@ pub enum DrcStatus {
     NotRun,
     Outdated,
     Failed(String),
-    Finished(Vec<RuleResult>),
+    Finished {
+        results: Vec<RuleResult>,
+        elapsed: Duration,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +26,7 @@ pub struct RuleResult {
 
 impl DrcStatus {
     pub fn run(cell: &Cell, rules_path: &str, db_unit: f64) -> Self {
+        let start = Instant::now();
         match RuleFile::read(rules_path) {
             Ok(file) => {
                 println!("Running DRC on {}", cell.name);
@@ -29,8 +36,12 @@ impl DrcStatus {
                     .iter()
                     .map(|rule| check_rule(&cell, rule, db_unit))
                     .collect();
-                let status = Self::Finished(results);
-                println!("DRC finished with {} violations", status.violation_count());
+                let elapsed = start.elapsed();
+                let status = Self::Finished { results, elapsed };
+                println!(
+                    "DRC finished with {} violations in {elapsed:.2?}",
+                    status.violation_count()
+                );
                 status
             }
             Err(error) => {
@@ -41,14 +52,14 @@ impl DrcStatus {
     }
 
     pub fn invalidate(&mut self) {
-        if matches!(self, Self::Finished(_)) {
+        if matches!(self, Self::Finished { .. }) {
             *self = Self::Outdated;
         }
     }
 
     pub fn results(&self) -> &[RuleResult] {
         match self {
-            Self::Finished(results) => results,
+            Self::Finished { results, .. } => results,
             _ => &[],
         }
     }
@@ -62,6 +73,12 @@ impl DrcStatus {
 
     pub fn has_skipped(&self) -> bool {
         self.results().iter().any(|result| result.skipped > 0)
+    }
+
+    pub fn has_visible_violations(&self, hidden_rules: &HashSet<String>) -> bool {
+        self.results()
+            .iter()
+            .any(|result| !result.violations.is_empty() && !hidden_rules.contains(&result.name))
     }
 
     pub fn visible_violations(&self, hidden_rules: &HashSet<String>) -> Vec<EdgeRelation> {
@@ -86,7 +103,10 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
             (relations, scan.unsupported)
         }
         Relation::Space => {
-            let scan = scanner.spaces(rule.layers.0, rule.layers.1);
+            let scan = match rule.wide {
+                Some(wide) => scanner.wide_spaces(rule.layers.0, wide),
+                None => scanner.spaces(rule.layers.0, rule.layers.1),
+            };
             let relations = scan
                 .relations
                 .into_iter()
@@ -128,15 +148,12 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
     };
 
     let mut violations = vec![];
-    for (elements, relation) in &relations {
-        println!("Checking {}({elements}) = {relation:?}", rule.name);
-        if !rule.check(relation) {
-            violations.push(*relation);
-            println!(
-                "{} failed on element {elements}: {}",
-                rule.name, relation.distance
-            );
-        }
+    for (elements, relation) in rule.violations(&relations) {
+        violations.push(*relation);
+        println!(
+            "{} failed on element {elements}: {}",
+            rule.name, relation.distance
+        );
     }
     if !unsupported.is_empty() {
         println!(
@@ -155,7 +172,7 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gds::{Boundary, DbUnits, Element, Point};
+    use gds::{Boundary, DbUnits, Element, Point, Sides};
 
     fn polygon(points: &[(i32, i32)]) -> Element {
         Element::Boundary(Boundary {
@@ -178,12 +195,13 @@ mod tests {
             Rule::width("W", 9, DbUnits(50), 1e-9),
             Rule::space("S", 9, 9, DbUnits(50), 1e-9),
         ];
-        DrcStatus::Finished(
-            rules
+        DrcStatus::Finished {
+            results: rules
                 .iter()
                 .map(|rule| check_rule(&cell, rule, 1e-9))
                 .collect(),
-        )
+            elapsed: Duration::ZERO,
+        }
     }
 
     #[test]
@@ -220,6 +238,8 @@ mod tests {
                 layers: (3, 2),
                 min: None,
                 max: Some(0),
+                sides: Sides::All,
+                wide: None,
             };
             check_rule(&cell, &rule, 1e-9).violations.len()
         };
@@ -242,6 +262,10 @@ mod tests {
         assert_eq!(distances(&[]), [40, 30]);
         assert_eq!(distances(&["W"]), [30]);
         assert!(distances(&["W", "S"]).is_empty());
+
+        let hide = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        assert!(status().has_visible_violations(&hide(&["W"])));
+        assert!(!status().has_visible_violations(&hide(&["W", "S"])));
     }
 
     #[test]

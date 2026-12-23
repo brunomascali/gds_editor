@@ -92,7 +92,7 @@ impl Render for CellSelector {
                 .px_2()
                 .rounded(px(4.))
                 .bg(rgb(colors::BACKGROUND))
-                .border_color(rgb(colors::GRID))
+                .border_color(rgb(colors::BORDER))
                 .text_size(px(13.))
                 .text_color(rgb(colors::SELECTION))
                 .cursor_pointer()
