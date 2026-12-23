@@ -54,6 +54,21 @@ impl Rule {
         }
     }
 
+    pub fn enclosure(
+        name: impl Into<String>,
+        layer: i16,
+        around_layer: i16,
+        value: impl IntoDbUnits,
+        db_unit: f64,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relation: Relation::Enclosure,
+            layers: (layer, around_layer),
+            value: value.into_db_units(db_unit),
+        }
+    }
+
     pub fn check(&self, relation: &EdgeRelation) -> bool {
         !self.applies_to(relation) || relation.distance >= self.value
     }
@@ -62,7 +77,7 @@ impl Rule {
         let (first, second) = (relation.first.layer, relation.second.layer);
         let reversible = match self.relation {
             Relation::Width | Relation::Space => true,
-            Relation::Extension => false,
+            Relation::Extension | Relation::Enclosure => false,
         };
         self.relation == relation.relation
             && (self.layers == (first, second) || reversible && self.layers == (second, first))

@@ -26,6 +26,13 @@ past = "active"
 min = "50nm"
 
 [[rules]]
+name = "POLY.4"
+type = "extension"
+layer = "active"
+past = "poly"
+min = "70nm"
+
+[[rules]]
 name = "POLY.5"
 type = "space"
 layers = ["poly", "active"]

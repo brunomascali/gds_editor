@@ -7,20 +7,34 @@ use crate::{
     width::trim,
 };
 
-struct Crossing {
-    exits: i32,
-    edge: Edge,
+pub(crate) struct Crossing {
+    pub(crate) exits: i32,
+    pub(crate) edge: Edge,
 }
 
 pub(crate) fn extensions(first: &[Edge], second: &[Edge], max_distance: i32) -> Vec<EdgeRelation> {
     second
         .iter()
-        .flat_map(|&base| past_edge(first, second, base))
+        .flat_map(|&base| {
+            relate(
+                first,
+                second,
+                base,
+                Relation::Extension,
+                |direction, low, high| first_exit(first, second, base, direction, low, high),
+            )
+        })
         .filter(|extension| extension.distance <= max_distance)
         .collect()
 }
 
-fn past_edge(first: &[Edge], second: &[Edge], base: Edge) -> Vec<EdgeRelation> {
+pub(crate) fn relate(
+    first: &[Edge],
+    second: &[Edge],
+    base: Edge,
+    relation: Relation,
+    find: impl Fn(Direction, i32, i32) -> Option<Edge>,
+) -> Vec<EdgeRelation> {
     let (Some(direction), Some(orientation)) = (base.direction(), base.orientation()) else {
         return Vec::new();
     };
@@ -39,7 +53,7 @@ fn past_edge(first: &[Edge], second: &[Edge], base: Edge) -> Vec<EdgeRelation> {
     let mut spans: Vec<(Edge, i32, i32)> = Vec::new();
     for limit in limits.windows(2) {
         let (from, to) = (limit[0], limit[1]);
-        let Some(edge) = first_exit(first, second, base, direction, from, to) else {
+        let Some(edge) = find(direction, from, to) else {
             continue;
         };
         match spans.last_mut() {
@@ -54,7 +68,7 @@ fn past_edge(first: &[Edge], second: &[Edge], base: Edge) -> Vec<EdgeRelation> {
             EdgeRelation::new(
                 trim(edge, orientation, from, to),
                 trim(base, orientation, from, to),
-                Relation::Extension,
+                relation,
             )
         })
         .collect()
@@ -82,7 +96,12 @@ fn first_exit(
     (crossing.exits > 0 && !enters_again).then_some(crossing.edge)
 }
 
-fn crossings(edges: &[Edge], direction: Direction, low: i32, high: i32) -> BTreeMap<i64, Crossing> {
+pub(crate) fn crossings(
+    edges: &[Edge],
+    direction: Direction,
+    low: i32,
+    high: i32,
+) -> BTreeMap<i64, Crossing> {
     let mut crossings: BTreeMap<i64, Crossing> = BTreeMap::new();
     for &edge in edges {
         let exits = match edge.direction() {
@@ -109,7 +128,7 @@ fn crossings(edges: &[Edge], direction: Direction, low: i32, high: i32) -> BTree
     crossings
 }
 
-fn outward(edge: Edge, direction: Direction) -> i64 {
+pub(crate) fn outward(edge: Edge, direction: Direction) -> i64 {
     match direction {
         Direction::Up => i64::from(edge.start.x),
         Direction::Down => -i64::from(edge.start.x),

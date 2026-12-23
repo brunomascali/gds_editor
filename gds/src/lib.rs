@@ -6,6 +6,7 @@ mod cell;
 mod drc;
 mod edge;
 mod element;
+mod enclosure;
 mod encoder;
 mod extension;
 mod library;

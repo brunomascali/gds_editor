@@ -44,6 +44,12 @@ enum RuleDefinition {
         past: String,
         min: Length,
     },
+    Enclosure {
+        name: String,
+        layer: String,
+        around: String,
+        min: Length,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -135,6 +141,12 @@ impl RuleFile {
                     layers: (first, second),
                     min,
                 }) => Rule::space(name, self.layers[first], self.layers[second], *min, db_unit),
+                RuleDefinition::Enclosure {
+                    name,
+                    layer,
+                    around,
+                    min,
+                } => Rule::enclosure(name, self.layers[layer], self.layers[around], *min, db_unit),
                 RuleDefinition::Extension {
                     name,
                     layer,
@@ -151,7 +163,8 @@ impl RuleDefinition {
         match self {
             Self::Width { name, .. }
             | Self::Space(SpaceDefinition { name, .. })
-            | Self::Extension { name, .. } => name,
+            | Self::Extension { name, .. }
+            | Self::Enclosure { name, .. } => name,
         }
     }
 
@@ -163,6 +176,7 @@ impl RuleDefinition {
                 ..
             }) => vec![first, second],
             Self::Extension { layer, past, .. } => vec![layer, past],
+            Self::Enclosure { layer, around, .. } => vec![layer, around],
         }
     }
 }
@@ -310,6 +324,21 @@ mod tests {
         assert_eq!(
             error("type = \"extension\"\nlayer = \"poly\"\npast = \"actve\"\nmin = \"55nm\""),
             "rule \"R\" uses unknown layer \"actve\""
+        );
+    }
+
+    #[test]
+    fn enclosure_names_the_layer_it_goes_around() {
+        let file =
+            with_rule("type = \"enclosure\"\nlayer = \"active\"\naround = \"poly\"\nmin = \"5nm\"")
+                .unwrap();
+        assert_eq!(
+            file.rules(DB_UNIT),
+            [Rule::enclosure("R", 1, 9, Nm(5.), DB_UNIT)]
+        );
+        assert_eq!(
+            error("type = \"enclosure\"\nlayer = \"active\"\naround = \"ploy\"\nmin = \"5nm\""),
+            "rule \"R\" uses unknown layer \"ploy\""
         );
     }
 

@@ -8,6 +8,7 @@ pub enum Relation {
     Width,
     Space,
     Extension,
+    Enclosure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +24,7 @@ impl EdgeRelation {
         let distance = match relation {
             Relation::Width => Self::compute_width(first, second),
             Relation::Space => Self::compute_space(first, second),
-            Relation::Extension => Self::compute_extension(first, second),
+            Relation::Extension | Relation::Enclosure => Self::compute_extension(first, second),
         }
         .unwrap();
 
@@ -38,7 +39,7 @@ impl EdgeRelation {
     pub fn region(&self) -> [Point; 4] {
         let (start, end) = match self.relation {
             Relation::Width | Relation::Space => (self.second.start, self.second.end),
-            Relation::Extension => (self.second.end, self.second.start),
+            Relation::Extension | Relation::Enclosure => (self.second.end, self.second.start),
         };
         [self.first.start, self.first.end, start, end]
     }

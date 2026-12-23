@@ -94,6 +94,15 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
                 .collect();
             (relations, scan.unsupported)
         }
+        Relation::Enclosure => {
+            let scan = scanner.enclosures(rule.layers.0, rule.layers.1);
+            let relations = scan
+                .relations
+                .into_iter()
+                .map(|(index, enclosure)| (index.to_string(), enclosure))
+                .collect();
+            (relations, scan.unsupported)
+        }
         Relation::Extension => {
             let scan = scanner.extensions(rule.layers.0, rule.layers.1);
             let relations = scan

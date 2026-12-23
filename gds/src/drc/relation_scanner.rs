@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use super::EdgeRelation;
-use crate::{Boundary, Cell, Edge, IntoDbUnits, extension, space};
+use crate::{
+    BooleanOperation, Boundary, Cell, Edge, IntoDbUnits, combine, enclosure, extension, space,
+};
 
 pub struct RelationScanner<'a> {
     cell: &'a Cell,
@@ -88,6 +90,36 @@ impl<'a> RelationScanner<'a> {
         scan
     }
 
+    pub fn enclosures(&self, layer: i16, around_layer: i16) -> Scan {
+        let mut scan = Scan::default();
+        let outer = self.shapes(layer, &mut scan.unsupported);
+        let merged = combine(
+            outer.iter().map(|shape| shape.boundary),
+            [],
+            BooleanOperation::Or,
+            layer,
+        );
+        let outer: Vec<Vec<Edge>> = merged.iter().map(Boundary::edges).collect();
+
+        for shape in self.shapes(around_layer, &mut scan.unsupported) {
+            let nearby: Vec<Edge> = outer
+                .iter()
+                .filter(|edges| bounds_overlap(edges, &shape.edges))
+                .flatten()
+                .copied()
+                .collect();
+            let enclosures = enclosure::enclosures(&nearby, &shape.edges, self.max_scan_distance);
+            scan.relations.extend(
+                enclosures
+                    .into_iter()
+                    .map(|enclosure| (shape.index, enclosure)),
+            );
+        }
+        scan.unsupported.sort_unstable();
+        scan.unsupported.dedup();
+        scan
+    }
+
     fn shapes(&self, layer: i16, unsupported: &mut Vec<usize>) -> Vec<Shape<'a>> {
         let mut shapes = Vec::new();
         for (index, boundary) in self.cell.boundaries_on(layer) {
@@ -104,6 +136,18 @@ impl<'a> RelationScanner<'a> {
         }
         shapes
     }
+}
+
+fn bounds_overlap(first: &[Edge], second: &[Edge]) -> bool {
+    let overlap = |axis: fn(&Edge) -> i32| {
+        let range =
+            |edges: &[Edge]| Some((edges.iter().map(axis).min()?, edges.iter().map(axis).max()?));
+        match (range(first), range(second)) {
+            (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1,
+            _ => false,
+        }
+    };
+    overlap(|edge| edge.start.x) && overlap(|edge| edge.start.y)
 }
 
 fn unordered_edges(relation: &EdgeRelation) -> [[i32; 4]; 2] {
@@ -341,5 +385,92 @@ mod tests {
             extensions(vec![gate, u], (9, 1)),
             [((0, 1), 5), ((0, 1), 7)]
         );
+    }
+
+    fn enclosures(elements: Vec<Element>) -> Vec<(usize, i32)> {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements,
+        };
+        let mut found: Vec<_> = RelationScanner::new(&cell, Nm(50.), DB_UNIT)
+            .enclosures(11, 10)
+            .relations
+            .iter()
+            .map(|(element, enclosure)| (*element, enclosure.distance))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn enclosures_measure_every_side_of_the_inner_polygon() {
+        let contact = || rect(10, 0, 0, 10, 10);
+        assert_eq!(
+            enclosures(vec![rect(11, -1, -2, 13, 14), contact()]),
+            [(1, 1), (1, 2), (1, 3), (1, 4)]
+        );
+        assert_eq!(
+            enclosures(vec![rect(11, 0, -2, 200, 14), contact()]),
+            [(1, 0), (1, 2), (1, 4)]
+        );
+    }
+
+    #[test]
+    fn enclosures_are_negative_where_the_inner_polygon_sticks_out() {
+        let contact = rect(10, 0, 0, 10, 10);
+        assert_eq!(
+            enclosures(vec![rect(11, -5, -5, 7, 15), contact]),
+            [(1, -3), (1, 5), (1, 5), (1, 5)]
+        );
+    }
+
+    #[test]
+    fn enclosures_skip_polygons_without_shared_area() {
+        let contact = || rect(10, 0, 0, 10, 10);
+        assert!(enclosures(vec![contact()]).is_empty());
+        assert!(enclosures(vec![rect(11, 20, 0, 30, 10), contact()]).is_empty());
+        assert!(enclosures(vec![rect(11, 10, 0, 30, 10), contact()]).is_empty());
+    }
+
+    #[test]
+    fn enclosures_merge_the_outer_layer() {
+        let contact = rect(10, 0, 0, 10, 10);
+        assert_eq!(
+            enclosures(vec![
+                rect(11, -5, -5, 4, 15),
+                rect(11, 4, -5, 15, 15),
+                contact
+            ]),
+            [(2, 5), (2, 5), (2, 5), (2, 5)]
+        );
+    }
+
+    #[test]
+    fn enclosures_report_a_gap_inside_the_inner_polygon() {
+        let contact = rect(10, 0, 0, 10, 10);
+        let found = enclosures(vec![
+            rect(11, -5, -5, 4, 15),
+            rect(11, 6, -5, 15, 15),
+            contact,
+        ]);
+        assert!(found.iter().any(|&(_, distance)| distance < 0), "{found:?}");
+    }
+
+    #[test]
+    fn enclosure_rules_fail_flush_and_uncovered_sides() {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements: vec![rect(11, 0, -5, 7, 15), rect(10, 0, 0, 10, 10)],
+        };
+        let rule = crate::Rule::enclosure("E", 11, 10, Nm(5.), DB_UNIT);
+        let mut failed: Vec<_> = RelationScanner::new(&cell, Nm(5.), DB_UNIT)
+            .enclosures(11, 10)
+            .relations
+            .iter()
+            .filter(|(_, enclosure)| !rule.check(enclosure))
+            .map(|(_, enclosure)| enclosure.distance)
+            .collect();
+        failed.sort_unstable();
+        assert_eq!(failed, [-3, 0]);
     }
 }
