@@ -24,6 +24,16 @@ impl Cell {
             .collect()
     }
 
+    pub fn boundaries_on(&self, layer: i16) -> impl Iterator<Item = (usize, &Boundary)> {
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, element)| match element {
+                Element::Boundary(boundary) if boundary.layer == layer => Some((i, boundary)),
+                _ => None,
+            })
+    }
+
     pub fn boundaries_at(&self, p: Point) -> impl Iterator<Item = (usize, &Boundary)> {
         self.elements
             .iter()
@@ -124,6 +134,26 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(hits, vec![0, 3]);
+    }
+
+    #[test]
+    fn boundaries_on_returns_only_boundaries_of_the_layer() {
+        let cell = cell(vec![
+            rect(1, 0, 0, 10, 10),
+            Element::Text(Text {
+                layer: 1,
+                ..Default::default()
+            }),
+            rect(2, 0, 0, 10, 10),
+            rect(1, 20, 0, 30, 10),
+        ]);
+
+        let found: Vec<(usize, i16)> = cell
+            .boundaries_on(1)
+            .map(|(i, boundary)| (i, boundary.layer))
+            .collect();
+        assert_eq!(found, vec![(0, 1), (3, 1)]);
+        assert_eq!(cell.boundaries_on(9).count(), 0);
     }
 
     #[test]

@@ -1,4 +1,10 @@
-use crate::{path_type::PathType, point::Point};
+use crate::{
+    drc::EdgeRelation,
+    edge::{Edge, Orientation},
+    path_type::PathType,
+    point::Point,
+    width,
+};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Boundary {
@@ -79,18 +85,49 @@ impl Boundary {
     }
 
     pub fn area(&self) -> i64 {
-        let pts = &self.coordinates;
-        if pts.len() < 3 {
-            return 0;
+        (twice_signed_area(&self.coordinates).abs() / 2) as i64
+    }
+
+    pub fn edges(&self) -> Vec<Edge> {
+        let mut vertices = self.coordinates.clone();
+        vertices.dedup();
+        while vertices.len() > 1 && vertices.first() == vertices.last() {
+            vertices.pop();
         }
 
-        let mut twice_area: i128 = 0;
-        for i in 0..pts.len() {
-            let a = pts[i];
-            let b = pts[(i + 1) % pts.len()];
-            twice_area += a.x as i128 * b.y as i128 - b.x as i128 * a.y as i128;
+        let count = vertices.len();
+        let mut corners: Vec<Point> = (0..count)
+            .filter(|&i| {
+                let previous = vertices[(i + count - 1) % count];
+                let next = vertices[(i + 1) % count];
+                !continues_straight(previous, vertices[i], next)
+            })
+            .map(|i| vertices[i])
+            .collect();
+        if corners.len() < 3 {
+            return Vec::new();
         }
-        (twice_area.abs() / 2) as i64
+        if twice_signed_area(&corners) < 0 {
+            corners.reverse();
+        }
+
+        (0..corners.len())
+            .map(|i| {
+                let end = corners[(i + 1) % corners.len()];
+                Edge::from_vertices(corners[i], end, self.layer)
+            })
+            .collect()
+    }
+
+    pub fn widths(&self) -> Option<Vec<EdgeRelation>> {
+        let edges = self.edges();
+        if edges.iter().any(|edge| edge.orientation().is_none()) {
+            return None;
+        }
+
+        let mut widths = width::widths(&edges, Orientation::Vertical);
+        widths.extend(width::widths(&edges, Orientation::Horizontal));
+        Some(widths)
     }
 
     pub fn perimeter(&self) -> f64 {
@@ -115,6 +152,28 @@ impl Boundary {
             *p = *p + offset;
         }
     }
+}
+
+fn twice_signed_area(points: &[Point]) -> i128 {
+    (0..points.len())
+        .map(|i| {
+            let a = points[i];
+            let b = points[(i + 1) % points.len()];
+            a.x as i128 * b.y as i128 - b.x as i128 * a.y as i128
+        })
+        .sum()
+}
+
+fn continues_straight(previous: Point, vertex: Point, next: Point) -> bool {
+    let (ax, ay) = (
+        vertex.x as i128 - previous.x as i128,
+        vertex.y as i128 - previous.y as i128,
+    );
+    let (bx, by) = (
+        next.x as i128 - vertex.x as i128,
+        next.y as i128 - vertex.y as i128,
+    );
+    ax * by == ay * bx && ax * bx + ay * by > 0
 }
 
 impl Element {
@@ -196,6 +255,165 @@ mod tests {
             assert_eq!(shape.perimeter(), 40.);
             assert_eq!(shape.lower_left(), Some(Point::new(5, -2)));
         }
+    }
+
+    fn assert_edges(points: &[(i32, i32)], expected: &[((i32, i32), (i32, i32))]) {
+        let shape = Boundary {
+            layer: 11,
+            ..boundary(points)
+        };
+        let edges = shape.edges();
+        assert_eq!(edges.len(), expected.len(), "{edges:?}");
+        for &((x0, y0), (x1, y1)) in expected {
+            let edge = Edge::from_vertices(Point::new(x0, y0), Point::new(x1, y1), 11);
+            assert!(edges.contains(&edge), "missing {edge:?} in {edges:?}");
+        }
+    }
+
+    #[test]
+    fn edges_are_counterclockwise_for_any_input_order() {
+        let expected = [
+            ((0, 0), (10, 0)),
+            ((10, 0), (10, 5)),
+            ((10, 5), (0, 5)),
+            ((0, 5), (0, 0)),
+        ];
+        assert_edges(&[(0, 0), (10, 0), (10, 5), (0, 5)], &expected);
+        assert_edges(&[(0, 0), (10, 0), (10, 5), (0, 5), (0, 0)], &expected);
+        assert_edges(&[(0, 0), (0, 5), (10, 5), (10, 0)], &expected);
+        assert_edges(&[(0, 0), (0, 5), (10, 5), (10, 0), (0, 0)], &expected);
+    }
+
+    #[test]
+    fn edges_merge_repeated_and_collinear_vertices() {
+        assert_edges(
+            &[
+                (5, 0),
+                (8, 0),
+                (10, 0),
+                (10, 0),
+                (10, 5),
+                (0, 5),
+                (0, 0),
+                (5, 0),
+            ],
+            &[
+                ((0, 0), (10, 0)),
+                ((10, 0), (10, 5)),
+                ((10, 5), (0, 5)),
+                ((0, 5), (0, 0)),
+            ],
+        );
+    }
+
+    #[test]
+    fn degenerate_boundaries_have_no_edges() {
+        assert_edges(&[], &[]);
+        assert_edges(&[(1, 1), (1, 1)], &[]);
+        assert_edges(&[(0, 0), (10, 0), (0, 0)], &[]);
+    }
+
+    fn measured(points: &[(i32, i32)]) -> Vec<(Orientation, i32, i32, i32)> {
+        let mut found: Vec<_> = boundary(points)
+            .widths()
+            .unwrap()
+            .iter()
+            .map(|width| {
+                let (a, b) = (width.first.start, width.first.end);
+                match width.first.orientation().unwrap() {
+                    Orientation::Vertical => (
+                        Orientation::Vertical,
+                        width.distance,
+                        a.y.min(b.y),
+                        a.y.max(b.y),
+                    ),
+                    Orientation::Horizontal => (
+                        Orientation::Horizontal,
+                        width.distance,
+                        a.x.min(b.x),
+                        a.x.max(b.x),
+                    ),
+                }
+            })
+            .collect();
+        found.sort_by_key(|&(orientation, distance, low, high)| {
+            (orientation == Orientation::Horizontal, low, high, distance)
+        });
+        found
+    }
+
+    #[test]
+    fn widths_of_a_rectangle() {
+        use Orientation::{Horizontal, Vertical};
+        assert_eq!(
+            measured(&[(0, 0), (10, 0), (10, 5), (0, 5)]),
+            [(Vertical, 10, 0, 5), (Horizontal, 5, 0, 10)]
+        );
+    }
+
+    #[test]
+    fn widths_of_an_l_shape() {
+        use Orientation::{Horizontal, Vertical};
+        assert_eq!(
+            measured(&[(0, 0), (40, 0), (40, 10), (10, 10), (10, 50), (0, 50)]),
+            [
+                (Vertical, 40, 0, 10),
+                (Vertical, 10, 10, 50),
+                (Horizontal, 50, 0, 10),
+                (Horizontal, 10, 10, 40),
+            ]
+        );
+    }
+
+    #[test]
+    fn widths_skip_the_gap_of_a_u_shape() {
+        use Orientation::{Horizontal, Vertical};
+        assert_eq!(
+            measured(&[
+                (0, 0),
+                (30, 0),
+                (30, 20),
+                (22, 20),
+                (22, 5),
+                (10, 5),
+                (10, 20),
+                (0, 20),
+            ]),
+            [
+                (Vertical, 30, 0, 5),
+                (Vertical, 8, 5, 20),
+                (Vertical, 10, 5, 20),
+                (Horizontal, 20, 0, 10),
+                (Horizontal, 5, 10, 22),
+                (Horizontal, 20, 22, 30),
+            ]
+        );
+    }
+
+    #[test]
+    fn widths_ignore_the_cut_leading_to_a_hole() {
+        let widths = measured(&[
+            (0, 0),
+            (30, 0),
+            (30, 30),
+            (0, 30),
+            (0, 15),
+            (10, 15),
+            (10, 20),
+            (20, 20),
+            (20, 10),
+            (10, 10),
+            (10, 15),
+            (0, 15),
+        ]);
+        let distances: Vec<_> = widths.iter().map(|&(_, distance, ..)| distance).collect();
+        assert!(distances.iter().all(|&d| d == 10 || d == 30), "{widths:?}");
+        assert!(widths.contains(&(Orientation::Horizontal, 30, 0, 10)));
+    }
+
+    #[test]
+    fn widths_are_unsupported_for_diagonal_edges() {
+        assert_eq!(boundary(&[(0, 0), (10, 0), (0, 10)]).widths(), None);
     }
 
     #[test]

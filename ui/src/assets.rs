@@ -41,6 +41,7 @@ mod tests {
             IconName::Move,
             IconName::VectorPolygon,
             IconName::Trash,
+            IconName::Play,
             IconName::Undo2,
             IconName::Save,
             IconName::Eye,

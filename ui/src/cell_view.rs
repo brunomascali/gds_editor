@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use gds::{Library, Rect};
+use gds::{Library, Rect, RelationScanner, Rule, Um};
 use gpui_kit::{
     App, Bounds, ClickEvent, Context, Entity, FocusHandle, HoverListenerMode, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
@@ -253,6 +253,29 @@ impl CellView {
         vp.off_y += (event.position.y - last.y).as_f32();
         self.viewport.set(Some(vp));
         cx.notify();
+    }
+
+    pub fn run_drc(&self, cx: &mut Context<Self>) {
+        let library = self.library.read(cx);
+
+        let rule = Rule::width("POLY.W", 9, Um(0.05), library.db_unit);
+
+        let scanner = RelationScanner::new(
+            library.cell(&self.current_cell).unwrap(),
+            Um(0.2),
+            library.db_unit,
+        );
+        let widths = scanner.widths(rule.layers.0);
+
+        for (index, width) in &widths.relations {
+            println!("Checking relation({}) = {:?}", index, width);
+            if !rule.check(width) {
+                println!(
+                    "{} failed on element {index}: {}",
+                    rule.name, width.distance
+                );
+            }
+        }
     }
 
     pub fn save(&self, cx: &mut Context<Self>) {

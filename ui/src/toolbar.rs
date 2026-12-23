@@ -125,6 +125,14 @@ impl Render for Toolbar {
                         .disabled(true),
                     )
                     .content(divider())
+                    .child(self.action_button(
+                        "run-drc",
+                        "Run DRC",
+                        IconName::Play,
+                        "Check the current cell against the design rules",
+                        |view, cx| view.run_drc(cx),
+                    ))
+                    .content(divider())
                     .child(
                         self.action_button(
                             "undo",
