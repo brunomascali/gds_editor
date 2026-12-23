@@ -43,6 +43,15 @@ pub enum Length {
     Nm(Nm),
 }
 
+impl Length {
+    pub fn nanometers(self) -> f64 {
+        match self {
+            Length::Um(Um(value)) => value * 1000.,
+            Length::Nm(Nm(value)) => value,
+        }
+    }
+}
+
 impl IntoDbUnits for Length {
     fn into_db_units(self, db_unit: f64) -> i32 {
         match self {
@@ -61,7 +70,7 @@ impl FromStr for Length {
                 .trim()
                 .parse::<f64>()
                 .ok()
-                .filter(|value| value.is_finite() && *value > 0.)
+                .filter(|value| value.is_finite() && *value >= 0.)
         };
         let length = if let Some(number) = text.strip_suffix("um") {
             parse(number).map(|value| Length::Um(Um(value)))
@@ -71,7 +80,7 @@ impl FromStr for Length {
             None
         };
         length.ok_or_else(|| {
-            format!("invalid length \"{text}\", expected a positive number with um or nm, like \"0.05um\"")
+            format!("invalid length \"{text}\", expected a number with um or nm, like \"0.05um\"")
         })
     }
 }
@@ -115,8 +124,8 @@ mod tests {
     }
 
     #[test]
-    fn lengths_need_a_positive_number_and_a_known_unit() {
-        for text in ["", "50", "um", "50mm", "-1um", "0nm", "NaNum", "infnm"] {
+    fn lengths_need_a_number_of_zero_or_more_and_a_known_unit() {
+        for text in ["", "50", "um", "50mm", "-1um", "NaNum", "infnm"] {
             assert!(text.parse::<Length>().is_err(), "{text}");
         }
     }

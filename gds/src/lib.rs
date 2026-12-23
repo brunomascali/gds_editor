@@ -6,18 +6,14 @@ mod cell;
 mod drc;
 mod edge;
 mod element;
-mod enclosure;
 mod encoder;
-mod extension;
 mod library;
 mod lower;
 mod path_type;
 mod point;
 mod reader;
 mod record;
-mod space;
 mod units;
-mod width;
 
 pub use boolean::{BooleanOperation, combine};
 pub use cell::Cell;

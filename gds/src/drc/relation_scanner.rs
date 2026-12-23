@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 
-use super::EdgeRelation;
-use crate::{
-    BooleanOperation, Boundary, Cell, Edge, IntoDbUnits, combine, enclosure, extension, space,
-};
+use super::{EdgeRelation, enclosure, extension, overlap, space};
+use crate::{BooleanOperation, Boundary, Cell, Edge, IntoDbUnits, combine};
 
 pub struct RelationScanner<'a> {
     cell: &'a Cell,
@@ -85,6 +83,50 @@ impl<'a> RelationScanner<'a> {
                         .into_iter()
                         .map(|extension| ((a.index, b.index), extension)),
                 );
+            }
+        }
+        scan
+    }
+
+    pub fn overlaps(&self, first_layer: i16, second_layer: i16) -> Scan<(usize, usize)> {
+        self.overlapping(first_layer, second_layer, |a, b| {
+            overlap::overlaps(a, b, self.max_scan_distance)
+        })
+    }
+
+    pub fn full_overlaps(&self, first_layer: i16, second_layer: i16) -> Scan<(usize, usize)> {
+        self.overlapping(first_layer, second_layer, |a, b| {
+            overlap::full_overlap(a, b)
+                .filter(|overlap| overlap.distance <= self.max_scan_distance)
+                .into_iter()
+                .collect()
+        })
+    }
+
+    fn overlapping(
+        &self,
+        first_layer: i16,
+        second_layer: i16,
+        measure: impl Fn(&[Edge], &[Edge]) -> Vec<EdgeRelation>,
+    ) -> Scan<(usize, usize)> {
+        let mut scan = Scan::default();
+        let first = self.shapes(first_layer, &mut scan.unsupported);
+        let other =
+            (first_layer != second_layer).then(|| self.shapes(second_layer, &mut scan.unsupported));
+
+        for (position, a) in first.iter().enumerate() {
+            let candidates = match &other {
+                Some(second) => second.as_slice(),
+                None => &first[position + 1..],
+            };
+            for b in candidates {
+                if bounds_overlap(&a.edges, &b.edges) {
+                    scan.relations.extend(
+                        measure(&a.edges, &b.edges)
+                            .into_iter()
+                            .map(|overlap| ((a.index, b.index), overlap)),
+                    );
+                }
             }
         }
         scan
@@ -472,5 +514,80 @@ mod tests {
             .collect();
         failed.sort_unstable();
         assert_eq!(failed, [-3, 0]);
+    }
+
+    fn overlaps(first: Element, second: Element) -> Vec<i32> {
+        let cell = Cell {
+            name: "TOP".into(),
+            elements: vec![first, second],
+        };
+        let measure = |layers: (i16, i16)| {
+            let scan = RelationScanner::new(&cell, Nm(50.), DB_UNIT).overlaps(layers.0, layers.1);
+            let mut distances: Vec<_> = scan.relations.iter().map(|(_, o)| o.distance).collect();
+            distances.sort_unstable();
+            distances
+        };
+        let found = measure((9, 1));
+        assert_eq!(found, measure((1, 9)));
+        found
+    }
+
+    #[test]
+    fn overlaps_measure_how_deep_two_polygons_go_into_each_other() {
+        let first = || rect(9, 0, 0, 20, 10);
+        assert_eq!(overlaps(first(), rect(1, 13, -5, 40, 15)), [7]);
+        assert_eq!(overlaps(first(), rect(1, 13, 6, 40, 30)), [4, 7]);
+        assert_eq!(overlaps(first(), rect(1, -5, 7, 25, 30)), [3]);
+    }
+
+    #[test]
+    fn overlaps_skip_contained_crossing_touching_and_distant_polygons() {
+        let first = || rect(9, 0, 0, 20, 10);
+        for second in [
+            rect(1, 5, 2, 15, 8),
+            rect(1, 0, 0, 10, 10),
+            rect(1, 5, -10, 15, 20),
+            rect(1, 20, 0, 30, 10),
+            rect(1, 30, 0, 40, 10),
+        ] {
+            assert!(overlaps(first(), second).is_empty());
+        }
+        assert!(overlaps(rect(9, 0, 0, 100, 10), rect(1, 49, -5, 200, 15)).is_empty());
+    }
+
+    #[test]
+    fn overlaps_measure_each_arm() {
+        let u = boundary(
+            9,
+            &[
+                (0, 0),
+                (30, 0),
+                (30, 20),
+                (20, 20),
+                (20, 5),
+                (10, 5),
+                (10, 25),
+                (0, 25),
+            ],
+        );
+        assert_eq!(overlaps(u, rect(1, -5, 12, 35, 60)), [8, 13]);
+    }
+
+    #[test]
+    fn full_overlaps_report_contained_and_crossing_polygons_once() {
+        let measure = |second: Element| -> Vec<i32> {
+            let cell = Cell {
+                name: "TOP".into(),
+                elements: vec![rect(9, 0, 0, 20, 10), second],
+            };
+            let scan = RelationScanner::new(&cell, Nm(500.), DB_UNIT).full_overlaps(9, 1);
+            scan.relations.iter().map(|(_, o)| o.distance).collect()
+        };
+        assert_eq!(measure(rect(1, 5, 2, 15, 8)), [8]);
+        assert_eq!(measure(rect(1, 0, 0, 20, 10)), [10]);
+        assert_eq!(measure(rect(1, 5, -10, 15, 20)), [15]);
+        assert!(measure(rect(1, 13, 6, 40, 30)).is_empty());
+        assert!(measure(rect(1, 20, 0, 30, 10)).is_empty());
+        assert!(measure(rect(1, 30, 0, 40, 10)).is_empty());
     }
 }

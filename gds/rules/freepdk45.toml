@@ -1,5 +1,7 @@
 [layers]
 active = 1
+pwell = 2
+nwell = 3
 poly = 9
 
 [derived]
@@ -43,3 +45,21 @@ name = "POLY.6"
 type = "space"
 layer = "field_poly"
 min = "75nm"
+
+[[rules]]
+name = "WELL.1"
+type = "overlap"
+layers = ["nwell", "pwell"]
+max = "0nm"
+
+[[rules]]
+name = "WELL.4(n)"
+type = "width"
+layer = "nwell"
+min = "200nm"
+
+[[rules]]
+name = "WELL.4(p)"
+type = "width"
+layer = "pwell"
+min = "200nm"

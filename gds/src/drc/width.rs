@@ -1,8 +1,19 @@
-use crate::{
-    Point,
-    drc::{EdgeRelation, Relation},
-    edge::{Edge, Orientation},
-};
+use super::{EdgeRelation, Relation, edge_scan::trim};
+use crate::edge::{Direction, Edge, Orientation};
+
+impl EdgeRelation {
+    pub fn compute_width(first: Edge, second: Edge) -> Option<i32> {
+        let direction = first.direction()?;
+        if second.direction()? != direction.opposite() {
+            return None;
+        }
+
+        match direction {
+            Direction::Left | Direction::Right => Some(i32::abs(first.start.y - second.start.y)),
+            Direction::Up | Direction::Down => Some(i32::abs(first.start.x - second.start.x)),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Side {
@@ -114,10 +125,32 @@ fn slab_spans(sides: &[Side], low: i32, high: i32) -> Vec<Span> {
     spans
 }
 
-pub(crate) fn trim(edge: Edge, orientation: Orientation, low: i32, high: i32) -> Edge {
-    let clamp = |p: Point| match orientation {
-        Orientation::Vertical => Point::new(p.x, p.y.clamp(low, high)),
-        Orientation::Horizontal => Point::new(p.x.clamp(low, high), p.y),
-    };
-    Edge::from_vertices(clamp(edge.start), clamp(edge.end), edge.layer)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Point;
+
+    fn edge(start: (i32, i32), end: (i32, i32)) -> Edge {
+        Edge::from_vertices(Point::new(start.0, start.1), Point::new(end.0, end.1), 1)
+    }
+
+    #[test]
+    fn width_is_the_distance_between_opposite_edges() {
+        let (down, up) = (edge((0, 9), (0, 0)), edge((5, 0), (5, 9)));
+        assert_eq!(EdgeRelation::compute_width(down, up), Some(5));
+        assert_eq!(EdgeRelation::compute_width(up, down), Some(5));
+
+        let (right, left) = (edge((0, 0), (9, 0)), edge((9, 7), (0, 7)));
+        assert_eq!(EdgeRelation::compute_width(right, left), Some(7));
+    }
+
+    #[test]
+    fn edges_without_opposite_directions_have_no_width() {
+        let up = edge((0, 0), (0, 9));
+        assert_eq!(EdgeRelation::compute_width(up, edge((5, 0), (5, 9))), None);
+        assert_eq!(EdgeRelation::compute_width(up, edge((0, 0), (9, 0))), None);
+
+        let diagonal = edge((0, 0), (9, 9));
+        assert_eq!(EdgeRelation::compute_width(diagonal, diagonal), None);
+    }
 }

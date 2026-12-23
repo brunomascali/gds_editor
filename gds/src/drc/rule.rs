@@ -1,26 +1,23 @@
 use super::{EdgeRelation, Relation};
-use crate::IntoDbUnits;
+use crate::{DbUnits, IntoDbUnits};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     pub name: String,
     pub relation: Relation,
     pub layers: (i16, i16),
-    pub value: i32,
+    pub min: Option<i32>,
+    pub max: Option<i32>,
 }
 
 impl Rule {
-    pub fn width(
-        name: impl Into<String>,
-        layer: i16,
-        value: impl IntoDbUnits,
-        db_unit: f64,
-    ) -> Self {
+    pub fn width(name: impl Into<String>, layer: i16, min: impl IntoDbUnits, db_unit: f64) -> Self {
         Self {
             name: name.into(),
             relation: Relation::Width,
             layers: (layer, layer),
-            value: value.into_db_units(db_unit),
+            min: Some(min.into_db_units(db_unit)),
+            max: None,
         }
     }
 
@@ -28,14 +25,15 @@ impl Rule {
         name: impl Into<String>,
         first_layer: i16,
         second_layer: i16,
-        value: impl IntoDbUnits,
+        min: impl IntoDbUnits,
         db_unit: f64,
     ) -> Self {
         Self {
             name: name.into(),
             relation: Relation::Space,
             layers: (first_layer, second_layer),
-            value: value.into_db_units(db_unit),
+            min: Some(min.into_db_units(db_unit)),
+            max: None,
         }
     }
 
@@ -43,14 +41,15 @@ impl Rule {
         name: impl Into<String>,
         layer: i16,
         past_layer: i16,
-        value: impl IntoDbUnits,
+        min: impl IntoDbUnits,
         db_unit: f64,
     ) -> Self {
         Self {
             name: name.into(),
             relation: Relation::Extension,
             layers: (layer, past_layer),
-            value: value.into_db_units(db_unit),
+            min: Some(min.into_db_units(db_unit)),
+            max: None,
         }
     }
 
@@ -58,25 +57,58 @@ impl Rule {
         name: impl Into<String>,
         layer: i16,
         around_layer: i16,
-        value: impl IntoDbUnits,
+        min: impl IntoDbUnits,
         db_unit: f64,
     ) -> Self {
         Self {
             name: name.into(),
             relation: Relation::Enclosure,
             layers: (layer, around_layer),
-            value: value.into_db_units(db_unit),
+            min: Some(min.into_db_units(db_unit)),
+            max: None,
+        }
+    }
+
+    pub fn overlap(
+        name: impl Into<String>,
+        first_layer: i16,
+        second_layer: i16,
+        min: impl IntoDbUnits,
+        db_unit: f64,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            relation: Relation::Overlap,
+            layers: (first_layer, second_layer),
+            min: Some(min.into_db_units(db_unit)),
+            max: None,
         }
     }
 
     pub fn check(&self, relation: &EdgeRelation) -> bool {
-        !self.applies_to(relation) || relation.distance >= self.value
+        !self.applies_to(relation)
+            || self.min.is_none_or(|min| relation.distance >= min)
+                && self.max.is_none_or(|max| relation.distance <= max)
+    }
+
+    pub fn with_max(self, max: impl IntoDbUnits, db_unit: f64) -> Self {
+        Self {
+            max: Some(max.into_db_units(db_unit)),
+            ..self
+        }
+    }
+
+    pub fn scan_distance(&self) -> DbUnits {
+        match self.max {
+            Some(_) => DbUnits(i32::MAX),
+            None => DbUnits(self.min.unwrap_or(0)),
+        }
     }
 
     fn applies_to(&self, relation: &EdgeRelation) -> bool {
         let (first, second) = (relation.first.layer, relation.second.layer);
         let reversible = match self.relation {
-            Relation::Width | Relation::Space => true,
+            Relation::Width | Relation::Space | Relation::Overlap => true,
             Relation::Extension | Relation::Enclosure => false,
         };
         self.relation == relation.relation
@@ -96,7 +128,8 @@ mod tests {
             name: "min width".into(),
             relation: Relation::Width,
             layers,
-            value: 650,
+            min: Some(650),
+            max: None,
         }
     }
 
@@ -114,7 +147,7 @@ mod tests {
         assert_eq!(rule.name, "POLY.W");
         assert_eq!(rule.relation, Relation::Width);
         assert_eq!(rule.layers, (9, 9));
-        assert_eq!(rule.value, 500);
+        assert_eq!(rule.min, Some(500));
         assert_eq!(rule, Rule::width("POLY.W", 9, Nm(50.), DB_UNIT));
     }
 
@@ -123,7 +156,7 @@ mod tests {
         let rule = Rule::space("POLY.5", 9, 1, Um(0.05), DB_UNIT);
         assert_eq!(rule.relation, Relation::Space);
         assert_eq!(rule.layers, (9, 1));
-        assert_eq!(rule.value, 500);
+        assert_eq!(rule.min, Some(500));
 
         let space = |distance, layers: (i16, i16)| {
             EdgeRelation::new(
@@ -143,7 +176,7 @@ mod tests {
     fn extension_rule_depends_on_the_layer_order() {
         let rule = Rule::extension("POLY.3", 9, 1, Um(0.055), DB_UNIT);
         assert_eq!(rule.relation, Relation::Extension);
-        assert_eq!(rule.value, 550);
+        assert_eq!(rule.min, Some(550));
 
         let extension = |distance, layers: (i16, i16)| {
             EdgeRelation::new(
@@ -164,6 +197,29 @@ mod tests {
         assert!(!rule.check(&width(649, (11, 11))));
         assert!(rule.check(&width(650, (11, 11))));
         assert!(rule.check(&width(651, (11, 11))));
+    }
+
+    #[test]
+    fn check_fails_above_the_maximum() {
+        let exact = rule((10, 10)).with_max(DbUnits(650), DB_UNIT);
+        assert!(!exact.check(&width(649, (10, 10))));
+        assert!(exact.check(&width(650, (10, 10))));
+        assert!(!exact.check(&width(651, (10, 10))));
+
+        let only_max = Rule {
+            min: None,
+            ..exact.clone()
+        };
+        assert!(only_max.check(&width(1, (10, 10))));
+        assert!(!only_max.check(&width(651, (10, 10))));
+    }
+
+    #[test]
+    fn rules_with_a_maximum_scan_any_distance() {
+        let rule = rule((10, 10));
+        assert_eq!(rule.scan_distance(), DbUnits(650));
+        let rule = rule.with_max(DbUnits(700), DB_UNIT);
+        assert_eq!(rule.scan_distance(), DbUnits(i32::MAX));
     }
 
     #[test]

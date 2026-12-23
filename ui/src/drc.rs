@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gds::{Cell, DbUnits, EdgeRelation, Relation, RelationScanner, Rule, RuleFile};
+use gds::{Cell, EdgeRelation, Relation, RelationScanner, Rule, RuleFile};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum DrcStatus {
@@ -74,7 +74,7 @@ impl DrcStatus {
 }
 
 fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
-    let scanner = RelationScanner::new(cell, DbUnits(rule.value), db_unit);
+    let scanner = RelationScanner::new(cell, rule.scan_distance(), db_unit);
     let (relations, unsupported): (Vec<_>, _) = match rule.relation {
         Relation::Width => {
             let scan = scanner.widths(rule.layers.0);
@@ -91,6 +91,19 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
                 .relations
                 .into_iter()
                 .map(|((first, second), space)| (format!("{first} - {second}"), space))
+                .collect();
+            (relations, scan.unsupported)
+        }
+        Relation::Overlap => {
+            let mut scan = scanner.overlaps(rule.layers.0, rule.layers.1);
+            if rule.max.is_some() {
+                let full = scanner.full_overlaps(rule.layers.0, rule.layers.1);
+                scan.relations.extend(full.relations);
+            }
+            let relations = scan
+                .relations
+                .into_iter()
+                .map(|((first, second), overlap)| (format!("{first} - {second}"), overlap))
                 .collect();
             (relations, scan.unsupported)
         }
@@ -142,7 +155,7 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gds::{Boundary, Element, Point};
+    use gds::{Boundary, DbUnits, Element, Point};
 
     fn polygon(points: &[(i32, i32)]) -> Element {
         Element::Boundary(Boundary {
@@ -187,6 +200,33 @@ mod tests {
         assert_eq!(found, [("W", vec![40], 1), ("S", vec![30], 1)]);
         assert_eq!(status.violation_count(), 2);
         assert!(status.has_skipped());
+    }
+
+    #[test]
+    fn a_maximum_of_zero_forbids_any_overlap() {
+        let on = |layer, points: &[(i32, i32)]| match polygon(points) {
+            Element::Boundary(boundary) => Element::Boundary(Boundary { layer, ..boundary }),
+            element => element,
+        };
+        let square = |x0, y0, x1, y1| [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        let violations = |second: [(i32, i32); 4]| {
+            let cell = Cell {
+                name: "TOP".into(),
+                elements: vec![on(3, &square(0, 0, 100, 100)), on(2, &second)],
+            };
+            let rule = Rule {
+                name: "WELL.1".into(),
+                relation: Relation::Overlap,
+                layers: (3, 2),
+                min: None,
+                max: Some(0),
+            };
+            check_rule(&cell, &rule, 1e-9).violations.len()
+        };
+        assert_eq!(violations(square(0, 100, 100, 200)), 0);
+        assert_eq!(violations(square(0, 95, 100, 200)), 1);
+        assert_eq!(violations(square(20, 20, 40, 40)), 1);
+        assert_eq!(violations(square(20, -20, 40, 140)), 1);
     }
 
     #[test]

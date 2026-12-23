@@ -1,9 +1,8 @@
 use crate::{
-    drc::EdgeRelation,
+    drc::{EdgeRelation, width},
     edge::{Edge, Orientation},
     path_type::PathType,
     point::Point,
-    width,
 };
 
 #[derive(Debug, Default, Clone, PartialEq)]

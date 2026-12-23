@@ -1,34 +1,17 @@
 use std::collections::BTreeMap;
 
+use super::{EdgeRelation, Relation};
 use crate::{
-    drc::{EdgeRelation, Relation},
-    edge::{Direction, Edge},
-    space::extent,
-    width::trim,
+    Point,
+    edge::{Direction, Edge, Orientation},
 };
 
-pub(crate) struct Crossing {
-    pub(crate) exits: i32,
-    pub(crate) edge: Edge,
+pub(super) struct Crossing {
+    pub(super) exits: i32,
+    pub(super) edge: Edge,
 }
 
-pub(crate) fn extensions(first: &[Edge], second: &[Edge], max_distance: i32) -> Vec<EdgeRelation> {
-    second
-        .iter()
-        .flat_map(|&base| {
-            relate(
-                first,
-                second,
-                base,
-                Relation::Extension,
-                |direction, low, high| first_exit(first, second, base, direction, low, high),
-            )
-        })
-        .filter(|extension| extension.distance <= max_distance)
-        .collect()
-}
-
-pub(crate) fn relate(
+pub(super) fn relate(
     first: &[Edge],
     second: &[Edge],
     base: Edge,
@@ -74,35 +57,13 @@ pub(crate) fn relate(
         .collect()
 }
 
-fn first_exit(
-    first: &[Edge],
-    second: &[Edge],
-    base: Edge,
-    direction: Direction,
-    low: i32,
-    high: i32,
-) -> Option<Edge> {
-    let start = outward(base, direction);
-    let base_crossings = crossings(second, direction, low, high);
-    if base_crossings.get(&start)?.exits <= 0 {
-        return None;
-    }
-
-    let first_crossings = crossings(first, direction, low, high);
-    let (&end, crossing) = first_crossings.range(start..).next()?;
-    let enters_again = base_crossings
-        .keys()
-        .any(|&position| start < position && position < end);
-    (crossing.exits > 0 && !enters_again).then_some(crossing.edge)
-}
-
-pub(crate) fn crossings(
+pub(super) fn crossings(
     edges: &[Edge],
     direction: Direction,
     low: i32,
     high: i32,
 ) -> BTreeMap<i64, Crossing> {
-    let mut crossings: BTreeMap<i64, Crossing> = BTreeMap::new();
+    let mut sides: BTreeMap<i64, Vec<(i32, Edge)>> = BTreeMap::new();
     for &edge in edges {
         let exits = match edge.direction() {
             Some(d) if d == direction => 1,
@@ -113,26 +74,47 @@ pub(crate) fn crossings(
             continue;
         };
         let (start, end) = extent(edge, orientation);
-        if start > low || end < high {
-            continue;
-        }
-        let crossing = crossings
-            .entry(outward(edge, direction))
-            .or_insert(Crossing { exits: 0, edge });
-        crossing.exits += exits;
-        if exits > 0 {
-            crossing.edge = edge;
+        if start <= low && end >= high {
+            sides
+                .entry(outward(edge, direction))
+                .or_default()
+                .push((exits, edge));
         }
     }
-    crossings.retain(|_, crossing| crossing.exits != 0);
-    crossings
+
+    sides
+        .into_iter()
+        .filter_map(|(position, sides)| {
+            let exits: i32 = sides.iter().map(|(exits, _)| exits).sum();
+            let &(_, edge) = sides
+                .iter()
+                .find(|(side, _)| exits != 0 && side.signum() == exits.signum())?;
+            Some((position, Crossing { exits, edge }))
+        })
+        .collect()
 }
 
-pub(crate) fn outward(edge: Edge, direction: Direction) -> i64 {
+pub(super) fn outward(edge: Edge, direction: Direction) -> i64 {
     match direction {
         Direction::Up => i64::from(edge.start.x),
         Direction::Down => -i64::from(edge.start.x),
         Direction::Left => i64::from(edge.start.y),
         Direction::Right => -i64::from(edge.start.y),
     }
+}
+
+pub(super) fn extent(edge: Edge, orientation: Orientation) -> (i32, i32) {
+    let (from, to) = match orientation {
+        Orientation::Vertical => (edge.start.y, edge.end.y),
+        Orientation::Horizontal => (edge.start.x, edge.end.x),
+    };
+    (from.min(to), from.max(to))
+}
+
+pub(super) fn trim(edge: Edge, orientation: Orientation, low: i32, high: i32) -> Edge {
+    let clamp = |p: Point| match orientation {
+        Orientation::Vertical => Point::new(p.x, p.y.clamp(low, high)),
+        Orientation::Horizontal => Point::new(p.x.clamp(low, high), p.y),
+    };
+    Edge::from_vertices(clamp(edge.start), clamp(edge.end), edge.layer)
 }

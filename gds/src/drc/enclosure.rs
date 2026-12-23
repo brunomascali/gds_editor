@@ -1,10 +1,10 @@
-use crate::{
-    drc::{EdgeRelation, Relation},
-    edge::{Direction, Edge},
-    extension::{crossings, outward, relate},
+use super::{
+    EdgeRelation, Relation,
+    edge_scan::{crossings, outward, relate},
 };
+use crate::edge::{Direction, Edge};
 
-pub(crate) fn enclosures(outer: &[Edge], inner: &[Edge], max_distance: i32) -> Vec<EdgeRelation> {
+pub(super) fn enclosures(outer: &[Edge], inner: &[Edge], max_distance: i32) -> Vec<EdgeRelation> {
     inner
         .iter()
         .flat_map(|&base| {

@@ -7,10 +7,12 @@ use std::{
 use serde::Deserialize;
 
 use super::{
-    Rule,
+    Relation, Rule,
     derived::{self, Derivation, DerivedLayer},
 };
-use crate::{Cell, Length};
+use crate::{Cell, IntoDbUnits, Length};
+
+const LENGTH_TOLERANCE_NM: f64 = 1e-6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleFile {
@@ -35,20 +37,29 @@ enum RuleDefinition {
     Width {
         name: String,
         layer: String,
-        min: Length,
+        min: Option<Length>,
+        max: Option<Length>,
     },
     Space(SpaceDefinition),
     Extension {
         name: String,
         layer: String,
         past: String,
-        min: Length,
+        min: Option<Length>,
+        max: Option<Length>,
     },
     Enclosure {
         name: String,
         layer: String,
         around: String,
-        min: Length,
+        min: Option<Length>,
+        max: Option<Length>,
+    },
+    Overlap {
+        name: String,
+        layers: (String, String),
+        min: Option<Length>,
+        max: Option<Length>,
     },
 }
 
@@ -109,7 +120,8 @@ impl RuleFile {
             rules,
         };
         for rule in &file.rules {
-            for layer in rule.layers() {
+            rule.check_limits().map_err(invalid)?;
+            for layer in <[_; 2]>::from(rule.layers()) {
                 if !file.layers.contains_key(layer) {
                     return Err(invalid(format!(
                         "rule \"{}\" uses unknown layer \"{layer}\"",
@@ -132,27 +144,16 @@ impl RuleFile {
     pub fn rules(&self, db_unit: f64) -> Vec<Rule> {
         self.rules
             .iter()
-            .map(|rule| match rule {
-                RuleDefinition::Width { name, layer, min } => {
-                    Rule::width(name, self.layers[layer], *min, db_unit)
+            .map(|rule| {
+                let (first, second) = rule.layers();
+                let (min, max) = rule.limits();
+                Rule {
+                    name: rule.name().to_string(),
+                    relation: rule.relation(),
+                    layers: (self.layers[first], self.layers[second]),
+                    min: min.map(|min| min.into_db_units(db_unit)),
+                    max: max.map(|max| max.into_db_units(db_unit)),
                 }
-                RuleDefinition::Space(SpaceDefinition {
-                    name,
-                    layers: (first, second),
-                    min,
-                }) => Rule::space(name, self.layers[first], self.layers[second], *min, db_unit),
-                RuleDefinition::Enclosure {
-                    name,
-                    layer,
-                    around,
-                    min,
-                } => Rule::enclosure(name, self.layers[layer], self.layers[around], *min, db_unit),
-                RuleDefinition::Extension {
-                    name,
-                    layer,
-                    past,
-                    min,
-                } => Rule::extension(name, self.layers[layer], self.layers[past], *min, db_unit),
             })
             .collect()
     }
@@ -164,19 +165,54 @@ impl RuleDefinition {
             Self::Width { name, .. }
             | Self::Space(SpaceDefinition { name, .. })
             | Self::Extension { name, .. }
-            | Self::Enclosure { name, .. } => name,
+            | Self::Enclosure { name, .. }
+            | Self::Overlap { name, .. } => name,
         }
     }
 
-    fn layers(&self) -> Vec<&String> {
+    fn relation(&self) -> Relation {
         match self {
-            Self::Width { layer, .. } => vec![layer],
+            Self::Width { .. } => Relation::Width,
+            Self::Space(_) => Relation::Space,
+            Self::Extension { .. } => Relation::Extension,
+            Self::Enclosure { .. } => Relation::Enclosure,
+            Self::Overlap { .. } => Relation::Overlap,
+        }
+    }
+
+    fn layers(&self) -> (&String, &String) {
+        match self {
+            Self::Width { layer, .. } => (layer, layer),
+            Self::Extension { layer, past, .. } => (layer, past),
+            Self::Enclosure { layer, around, .. } => (layer, around),
             Self::Space(SpaceDefinition {
                 layers: (first, second),
                 ..
-            }) => vec![first, second],
-            Self::Extension { layer, past, .. } => vec![layer, past],
-            Self::Enclosure { layer, around, .. } => vec![layer, around],
+            })
+            | Self::Overlap {
+                layers: (first, second),
+                ..
+            } => (first, second),
+        }
+    }
+
+    fn limits(&self) -> (Option<Length>, Option<Length>) {
+        match self {
+            Self::Width { min, max, .. }
+            | Self::Extension { min, max, .. }
+            | Self::Enclosure { min, max, .. }
+            | Self::Overlap { min, max, .. } => (*min, *max),
+            Self::Space(SpaceDefinition { min, .. }) => (Some(*min), None),
+        }
+    }
+
+    fn check_limits(&self) -> Result<(), String> {
+        match self.limits() {
+            (None, None) => Err(format!("rule \"{}\" needs min or max", self.name())),
+            (Some(min), Some(max)) if min.nanometers() > max.nanometers() + LENGTH_TOLERANCE_NM => {
+                Err(format!("rule \"{}\" has min above max", self.name()))
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -244,8 +280,8 @@ mod tests {
     #[test]
     fn values_follow_the_database_unit() {
         let file = with_rule("type = \"width\"\nlayer = \"poly\"\nmin = \"65nm\"").unwrap();
-        assert_eq!(file.rules(1e-10)[0].value, 650);
-        assert_eq!(file.rules(1e-9)[0].value, 65);
+        assert_eq!(file.rules(1e-10)[0].min, Some(650));
+        assert_eq!(file.rules(1e-9)[0].min, Some(65));
     }
 
     #[test]
@@ -265,10 +301,10 @@ mod tests {
     #[test]
     fn missing_and_misspelled_fields_are_rejected() {
         let missing = error("type = \"width\"\nlayer = \"poly\"");
-        assert!(missing.contains("missing field `min`"), "{missing}");
+        assert!(missing.contains("rule \"R\" needs min or max"), "{missing}");
 
-        let extra = error("type = \"width\"\nlayer = \"poly\"\nmin = \"50nm\"\nmax = \"1um\"");
-        assert!(extra.contains("unknown field `max`"), "{extra}");
+        let extra = error("type = \"width\"\nlayer = \"poly\"\nmin = \"50nm\"\nmxa = \"1um\"");
+        assert!(extra.contains("unknown field `mxa`"), "{extra}");
 
         let kind = error("type = \"widht\"\nlayer = \"poly\"\nmin = \"50nm\"");
         assert!(kind.contains("unknown variant `widht`"), "{kind}");
@@ -339,6 +375,39 @@ mod tests {
         assert_eq!(
             error("type = \"enclosure\"\nlayer = \"active\"\naround = \"ploy\"\nmin = \"5nm\""),
             "rule \"R\" uses unknown layer \"ploy\""
+        );
+    }
+
+    #[test]
+    fn overlap_needs_two_layers() {
+        let file = with_rule("type = \"overlap\"\nlayers = [\"poly\", \"active\"]\nmin = \"5nm\"")
+            .unwrap();
+        assert_eq!(
+            file.rules(DB_UNIT),
+            [Rule::overlap("R", 9, 1, Nm(5.), DB_UNIT)]
+        );
+        let single = error("type = \"overlap\"\nlayer = \"poly\"\nmin = \"5nm\"");
+        assert!(single.contains("unknown field `layer`"), "{single}");
+    }
+
+    #[test]
+    fn rules_accept_a_minimum_a_maximum_or_both() {
+        let limits = |limits: &str| {
+            let rule = &with_rule(&format!("type = \"width\"\nlayer = \"poly\"\n{limits}"))
+                .unwrap()
+                .rules(DB_UNIT)[0];
+            (rule.min, rule.max)
+        };
+        assert_eq!(limits("min = \"65nm\""), (Some(650), None));
+        assert_eq!(limits("max = \"65nm\""), (None, Some(650)));
+        assert_eq!(
+            limits("min = \"0.065um\"\nmax = \"65nm\""),
+            (Some(650), Some(650))
+        );
+        assert_eq!(limits("max = \"0nm\""), (None, Some(0)));
+        assert_eq!(
+            error("type = \"width\"\nlayer = \"poly\"\nmin = \"1um\"\nmax = \"65nm\""),
+            "rule \"R\" has min above max"
         );
     }
 
