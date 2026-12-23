@@ -6,7 +6,7 @@ use gpui_kit::{
 
 use crate::{
     cell_view::CellView,
-    colors,
+    colors, layers,
     units::{format_area, format_length},
 };
 
@@ -62,9 +62,10 @@ impl Render for Properties {
     }
 }
 
-fn boundary_properties(boundary: &Boundary, db_unit: f64) -> [(&'static str, String); 4] {
+fn boundary_properties(boundary: &Boundary, db_unit: f64) -> [(&'static str, String); 5] {
     let origin = boundary.lower_left().unwrap_or_default();
     [
+        ("Layer", layers::name(boundary.layer)),
         ("X", format_length(origin.x as f64, db_unit)),
         ("Y", format_length(origin.y as f64, db_unit)),
         ("Area", format_area(boundary.area(), db_unit)),
@@ -80,6 +81,7 @@ mod tests {
     #[test]
     fn properties_of_a_contact() {
         let boundary = Boundary {
+            layer: 10,
             coordinates: vec![
                 Point::new(100, -250),
                 Point::new(750, -250),
@@ -90,7 +92,13 @@ mod tests {
         };
         assert_eq!(
             boundary_properties(&boundary, 1e-10).map(|(_, value)| value),
-            ["0.0100 µm", "-0.0250 µm", "0.004225 µm²", "0.2600 µm"]
+            [
+                layers::name(10).as_str(),
+                "0.0100 µm",
+                "-0.0250 µm",
+                "0.004225 µm²",
+                "0.2600 µm"
+            ]
         );
     }
 }

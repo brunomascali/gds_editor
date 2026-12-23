@@ -1,8 +1,6 @@
 pub mod layer_list;
 
-use gpui_kit::{
-    Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div, px, rgb,
-};
+use gpui_kit::{Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, rgb};
 
 use crate::{colors, rightmenu::layer_list::LayerList};
 
@@ -17,16 +15,6 @@ impl Render for RightMenu {
             .flex()
             .flex_col()
             .bg(rgb(colors::RIGHTMENU))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px_4()
-                    .py(px(8.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(colors::SELECTION))
-                    .child("Layers"),
-            )
-            .child(div().flex_1().min_h_0().child(self.layer_list.clone()))
+            .child(self.layer_list.clone())
     }
 }

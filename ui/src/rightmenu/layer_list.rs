@@ -1,6 +1,6 @@
 use gpui_kit::{
-    ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
+    ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div,
     prelude::FluentBuilder, px, rgb,
 };
 
@@ -16,6 +16,34 @@ impl LayerList {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
         Self { cell_view }
+    }
+
+    fn header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let visible = self.cell_view.read(cx).all_layers_visible(cx);
+        let cell_view = self.cell_view.clone();
+
+        div()
+            .flex_shrink_0()
+            .px_4()
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(colors::SELECTION))
+            .child("Layers")
+            .child(
+                visibility_toggle("toggle_all_layers_visibility", visible, cx)
+                    .tooltip(if visible {
+                        "Hide all layers"
+                    } else {
+                        "Show all layers"
+                    })
+                    .on_click(move |_, _, cx| {
+                        cell_view.update(cx, |view, cx| view.toggle_all_layers(cx))
+                    }),
+            )
     }
 
     fn layer_row(&self, layer: i16, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -88,13 +116,21 @@ impl Render for LayerList {
         let layers = self.cell_view.read(cx).get_cell(cx).layers();
 
         div()
-            .id("layer-list")
             .size_full()
-            .overflow_y_scroll()
-            .px_2()
-            .pb_2()
             .flex()
             .flex_col()
-            .children(layers.into_iter().map(|layer| self.layer_row(layer, cx)))
+            .child(self.header(cx))
+            .child(
+                div()
+                    .id("layer-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .children(layers.into_iter().map(|layer| self.layer_row(layer, cx))),
+            )
     }
 }

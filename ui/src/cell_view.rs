@@ -153,6 +153,26 @@ impl CellView {
         cx.notify();
     }
 
+    pub fn all_layers_visible(&self, cx: &App) -> bool {
+        self.get_cell(cx)
+            .layers()
+            .into_iter()
+            .all(|layer| self.is_layer_visible(layer))
+    }
+
+    pub fn toggle_all_layers(&mut self, cx: &mut Context<Self>) {
+        if self.all_layers_visible(cx) {
+            let layers = self.get_cell(cx).layers();
+            self.hidden_layers.extend(layers);
+            self.selected.clear();
+            self.hovered = None;
+            self.move_anchor = None;
+        } else {
+            self.hidden_layers.clear();
+        }
+        cx.notify();
+    }
+
     fn deselect_layer(&mut self, layer: i16, cx: &App) {
         let mut selected = std::mem::take(&mut self.selected);
         let elements = &self.get_cell(cx).elements;
