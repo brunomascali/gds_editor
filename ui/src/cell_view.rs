@@ -1098,17 +1098,19 @@ impl CellView {
         let moving = self.move_anchor.take().is_some() || self.copy_anchor.take().is_some();
         let drawing = self.draw_anchor.take().is_some();
         let measuring = self.ruler_anchor.take().is_some();
-        if !moving && !drawing && !measuring && self.focused_violation().is_some() {
-            self.focused_violation = None;
+        if moving || drawing || measuring {
             cx.notify();
             return;
         }
-        if !moving && !drawing && !measuring {
-            if self.rulers.is_empty() {
-                return;
-            }
+        if !self.selected.is_empty() {
+            self.selected.clear();
+        } else if self.focused_violation().is_some() {
+            self.focused_violation = None;
+        } else if !self.rulers.is_empty() {
             let rulers = std::mem::take(&mut self.rulers);
             self.history.push(HistoryEntry::RulersCleared(rulers));
+        } else {
+            return;
         }
         cx.notify();
     }
