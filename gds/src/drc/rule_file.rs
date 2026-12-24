@@ -36,6 +36,7 @@ struct Document {
 enum RuleDefinition {
     Width {
         name: String,
+        description: Option<String>,
         layer: String,
         min: Option<Length>,
         max: Option<Length>,
@@ -43,6 +44,7 @@ enum RuleDefinition {
     Space(SpaceDefinition),
     Extension {
         name: String,
+        description: Option<String>,
         layer: String,
         past: String,
         min: Option<Length>,
@@ -50,6 +52,7 @@ enum RuleDefinition {
     },
     Enclosure {
         name: String,
+        description: Option<String>,
         layer: String,
         around: String,
         min: Option<Length>,
@@ -59,6 +62,7 @@ enum RuleDefinition {
     },
     Overlap {
         name: String,
+        description: Option<String>,
         layers: (String, String),
         min: Option<Length>,
         max: Option<Length>,
@@ -69,6 +73,7 @@ enum RuleDefinition {
 #[serde(try_from = "SpaceFields")]
 struct SpaceDefinition {
     name: String,
+    description: Option<String>,
     layers: (String, String),
     min: Length,
     wider_than: Option<Length>,
@@ -79,6 +84,7 @@ struct SpaceDefinition {
 #[serde(deny_unknown_fields)]
 struct SpaceFields {
     name: String,
+    description: Option<String>,
     layer: Option<String>,
     layers: Option<(String, String)>,
     min: Length,
@@ -109,6 +115,7 @@ impl TryFrom<SpaceFields> for SpaceDefinition {
         }
         Ok(Self {
             name: fields.name,
+            description: fields.description,
             layers,
             min: fields.min,
             wider_than: fields.wider_than,
@@ -221,6 +228,7 @@ impl RuleFile {
                 let (min, max) = rule.limits();
                 Rule {
                     name: rule.name().to_string(),
+                    description: rule.description().cloned(),
                     relation: rule.relation(),
                     layers: (self.layers[first], self.layers[second]),
                     min: min.map(|min| min.into_db_units(db_unit)),
@@ -241,6 +249,16 @@ impl RuleDefinition {
             | Self::Extension { name, .. }
             | Self::Enclosure { name, .. }
             | Self::Overlap { name, .. } => name,
+        }
+    }
+
+    fn description(&self) -> Option<&String> {
+        match self {
+            Self::Width { description, .. }
+            | Self::Space(SpaceDefinition { description, .. })
+            | Self::Extension { description, .. }
+            | Self::Enclosure { description, .. }
+            | Self::Overlap { description, .. } => description.as_ref(),
         }
     }
 
@@ -379,7 +397,11 @@ mod tests {
     #[test]
     fn the_freepdk45_file_loads() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/freepdk45.toml");
-        assert!(!RuleFile::read(path).unwrap().rules(DB_UNIT).is_empty());
+        let rules = RuleFile::read(path).unwrap().rules(DB_UNIT);
+        assert!(!rules.is_empty());
+        for rule in rules {
+            assert!(rule.description.is_some(), "{}", rule.name);
+        }
     }
 
     #[test]
@@ -543,6 +565,28 @@ mod tests {
         );
         let two = error(&format!("{text}\nlayers = [\"poly\", \"active\"]"));
         assert!(two.contains("on a single layer only"), "{two}");
+    }
+
+    #[test]
+    fn every_type_of_rule_can_have_a_description() {
+        for rule in [
+            "type = \"width\"\nlayer = \"poly\"",
+            "type = \"space\"\nlayer = \"poly\"",
+            "type = \"extension\"\nlayer = \"poly\"\npast = \"active\"",
+            "type = \"enclosure\"\nlayer = \"active\"\naround = \"poly\"",
+            "type = \"overlap\"\nlayers = [\"poly\", \"active\"]",
+        ] {
+            let rule = format!("{rule}\nmin = \"5nm\"");
+            let description = |rule: &str| {
+                let rules = with_rule(rule).unwrap().rules(DB_UNIT);
+                rules[0].description.clone()
+            };
+            assert_eq!(description(&rule), None);
+            assert_eq!(
+                description(&format!("{rule}\ndescription = \"Why\"")),
+                Some("Why".to_string())
+            );
+        }
     }
 
     #[test]

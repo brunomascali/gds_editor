@@ -44,18 +44,21 @@ via6_outside_metal7 = { not = ["via6", "metal7"] }
 
 [[rules]]
 name = "POLY.1"
+description = "Minimum width of poly"
 type = "width"
 layer = "poly"
 min = "50nm"
 
 [[rules]]
 name = "POLY.2"
+description = "Minimum space between two gates"
 type = "space"
 layer = "gate"
 min = "140nm"
 
 [[rules]]
 name = "POLY.3"
+description = "Minimum length of poly past the edge of active, so the gate covers the whole transistor"
 type = "extension"
 layer = "poly"
 past = "active"
@@ -63,6 +66,7 @@ min = "50nm"
 
 [[rules]]
 name = "POLY.4"
+description = "Minimum length of active past the gate, for the source and drain"
 type = "extension"
 layer = "active"
 past = "poly"
@@ -70,36 +74,42 @@ min = "70nm"
 
 [[rules]]
 name = "POLY.5"
+description = "Minimum space between poly and active"
 type = "space"
 layers = ["poly", "active"]
 min = "50nm"
 
 [[rules]]
 name = "POLY.6"
+description = "Minimum space between poly outside active"
 type = "space"
 layer = "field_poly"
 min = "75nm"
 
 [[rules]]
 name = "WELL.1"
+description = "Nwell and pwell must not overlap"
 type = "overlap"
 layers = ["nwell", "pwell"]
 max = "0nm"
 
 [[rules]]
 name = "WELL.4(n)"
+description = "Minimum width of nwell"
 type = "width"
 layer = "nwell"
 min = "200nm"
 
 [[rules]]
 name = "WELL.4(p)"
+description = "Minimum width of pwell"
 type = "width"
 layer = "pwell"
 min = "200nm"
 
 [[rules]]
 name = "IMPLANT.1 nimplant around"
+description = "Minimum margin of nimplant around a gate"
 type = "enclosure"
 layer = "nimplant"
 around = "gate"
@@ -107,6 +117,7 @@ min = "70nm"
 
 [[rules]]
 name = "IMPLANT.1 pimplant around"
+description = "Minimum margin of pimplant around a gate"
 type = "enclosure"
 layer = "pimplant"
 around = "gate"
@@ -114,18 +125,21 @@ min = "70nm"
 
 [[rules]]
 name = "IMPLANT.1 nimplant beside"
+description = "Minimum space between nimplant and a gate outside it"
 type = "space"
 layers = ["nimplant", "gate"]
 min = "70nm"
 
 [[rules]]
 name = "IMPLANT.1 pimplant beside"
+description = "Minimum space between pimplant and a gate outside it"
 type = "space"
 layers = ["pimplant", "gate"]
 min = "70nm"
 
 [[rules]]
 name = "IMPLANT.2 nimplant around"
+description = "Minimum margin of nimplant around a contact on active"
 type = "enclosure"
 layer = "nimplant"
 around = "active_contact"
@@ -133,6 +147,7 @@ min = "25nm"
 
 [[rules]]
 name = "IMPLANT.2 pimplant around"
+description = "Minimum margin of pimplant around a contact on active"
 type = "enclosure"
 layer = "pimplant"
 around = "active_contact"
@@ -140,66 +155,77 @@ min = "25nm"
 
 [[rules]]
 name = "IMPLANT.2 nimplant beside"
+description = "Minimum space between nimplant and a contact on active outside it"
 type = "space"
 layers = ["nimplant", "active_contact"]
 min = "25nm"
 
 [[rules]]
 name = "IMPLANT.2 pimplant beside"
+description = "Minimum space between pimplant and a contact on active outside it"
 type = "space"
 layers = ["pimplant", "active_contact"]
 min = "25nm"
 
 [[rules]]
 name = "IMPLANT.3 nimplant"
+description = "Minimum width of nimplant"
 type = "width"
 layer = "nimplant"
 min = "45nm"
 
 [[rules]]
 name = "IMPLANT.3 pimplant"
+description = "Minimum width of pimplant"
 type = "width"
 layer = "pimplant"
 min = "45nm"
 
 [[rules]]
 name = "IMPLANT.4 nimplant"
+description = "Minimum space between nimplant shapes"
 type = "space"
 layer = "nimplant"
 min = "45nm"
 
 [[rules]]
 name = "IMPLANT.4 pimplant"
+description = "Minimum space between pimplant shapes"
 type = "space"
 layer = "pimplant"
 min = "45nm"
 
 [[rules]]
 name = "IMPLANT.4 nimplant to pimplant"
+description = "Minimum space between nimplant and pimplant"
 type = "space"
 layers = ["nimplant", "pimplant"]
 min = "45nm"
 
 [[rules]]
 name = "IMPLANT.5"
+description = "Nimplant and pimplant must not overlap"
 type = "overlap"
 layers = ["nimplant", "pimplant"]
 max = "0nm"
 
 [[rules]]
 name = "ACTIVE.1"
+description = "Minimum width of active"
 type = "width"
 layer = "active"
 min = "90nm"
 
 [[rules]]
 name = "ACTIVE.2"
+description = "Minimum space between active shapes"
 type = "space"
 layer = "active"
 min = "80nm"
 
 [[rules]]
 name = "ACTIVE.3 nwell around"
+description = "Minimum margin of nwell around active"
 type = "enclosure"
 layer = "nwell"
 around = "active"
@@ -207,6 +233,7 @@ min = "55nm"
 
 [[rules]]
 name = "ACTIVE.3 pwell around"
+description = "Minimum margin of pwell around active"
 type = "enclosure"
 layer = "pwell"
 around = "active"
@@ -214,42 +241,49 @@ min = "55nm"
 
 [[rules]]
 name = "ACTIVE.3 nwell beside"
+description = "Minimum space between nwell and active outside it"
 type = "space"
 layers = ["nwell", "active"]
 min = "55nm"
 
 [[rules]]
 name = "ACTIVE.3 pwell beside"
+description = "Minimum space between pwell and active outside it"
 type = "space"
 layers = ["pwell", "active"]
 min = "55nm"
 
 [[rules]]
 name = "ACTIVE.4"
+description = "Active must be inside nwell or pwell"
 type = "width"
 layer = "active_outside_well"
 max = "0nm"
 
 [[rules]]
 name = "CONTACT.1"
+description = "Minimum width of a contact"
 type = "width"
 layer = "contact"
 min = "65nm"
 
 [[rules]]
 name = "CONTACT.2"
+description = "Minimum space between contacts"
 type = "space"
 layer = "contact"
 min = "75nm"
 
 [[rules]]
 name = "CONTACT.3"
+description = "Contacts must be on active, poly or metal1"
 type = "width"
 layer = "contact_outside_landing"
 max = "0nm"
 
 [[rules]]
 name = "CONTACT.4"
+description = "Minimum margin of active around a contact"
 type = "enclosure"
 layer = "active"
 around = "contact"
@@ -257,6 +291,7 @@ min = "5nm"
 
 [[rules]]
 name = "CONTACT.5"
+description = "Minimum margin of poly around a contact"
 type = "enclosure"
 layer = "poly"
 around = "contact"
@@ -264,30 +299,35 @@ min = "5nm"
 
 [[rules]]
 name = "CONTACT.6"
+description = "Minimum space between a contact and a gate"
 type = "space"
 layers = ["contact", "gate"]
 min = "35nm"
 
 [[rules]]
 name = "CONTACT.7"
+description = "Minimum space between a contact and poly outside active"
 type = "space"
 layers = ["contact", "field_poly"]
 min = "90nm"
 
 [[rules]]
 name = "METAL1.1"
+description = "Minimum width of metal1"
 type = "width"
 layer = "metal1"
 min = "65nm"
 
 [[rules]]
 name = "METAL1.2"
+description = "Minimum space between metal1 shapes"
 type = "space"
 layer = "metal1"
 min = "65nm"
 
 [[rules]]
 name = "METAL1.3"
+description = "Minimum margin of metal1 on two opposite sides of a contact"
 type = "enclosure"
 layer = "metal1"
 around = "contact"
@@ -296,6 +336,7 @@ min = "35nm"
 
 [[rules]]
 name = "METAL1.4"
+description = "Minimum margin of metal1 on two opposite sides of via1"
 type = "enclosure"
 layer = "metal1"
 around = "via1"
@@ -304,6 +345,7 @@ min = "35nm"
 
 [[rules]]
 name = "METAL1.5"
+description = "Minimum space between metal1 shapes wider than 90 nm and longer than 900 nm"
 type = "space"
 layer = "metal1"
 wider_than = "90nm"
@@ -312,6 +354,7 @@ min = "90nm"
 
 [[rules]]
 name = "METAL1.6"
+description = "Minimum space between metal1 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal1"
 wider_than = "270nm"
@@ -320,6 +363,7 @@ min = "270nm"
 
 [[rules]]
 name = "METAL1.7"
+description = "Minimum space between metal1 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal1"
 wider_than = "500nm"
@@ -328,6 +372,7 @@ min = "500nm"
 
 [[rules]]
 name = "METAL1.8"
+description = "Minimum space between metal1 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal1"
 wider_than = "900nm"
@@ -336,6 +381,7 @@ min = "900nm"
 
 [[rules]]
 name = "METAL1.9"
+description = "Minimum space between metal1 shapes wider than 1.5 µm and longer than 4 µm"
 type = "space"
 layer = "metal1"
 wider_than = "1500nm"
@@ -344,54 +390,63 @@ min = "1500nm"
 
 [[rules]]
 name = "VIA1.1"
+description = "Minimum width of via1"
 type = "width"
 layer = "via1"
 min = "65nm"
 
 [[rules]]
 name = "VIA1.2"
+description = "Minimum space between via1 shapes"
 type = "space"
 layer = "via1"
 min = "75nm"
 
 [[rules]]
 name = "VIA1.3"
+description = "Via1 must be covered by metal1"
 type = "width"
 layer = "via1_outside_metal1"
 max = "0nm"
 
 [[rules]]
 name = "VIA1.4"
+description = "Via1 must be covered by metal2"
 type = "width"
 layer = "via1_outside_metal2"
 max = "0nm"
 
 [[rules]]
 name = "METALINT.1 metal2"
+description = "Minimum width of metal2"
 type = "width"
 layer = "metal2"
 min = "70nm"
 
 [[rules]]
 name = "METALINT.1 metal3"
+description = "Minimum width of metal3"
 type = "width"
 layer = "metal3"
 min = "70nm"
 
 [[rules]]
 name = "METALINT.2 metal2"
+description = "Minimum space between metal2 shapes"
 type = "space"
 layer = "metal2"
 min = "70nm"
 
 [[rules]]
 name = "METALINT.2 metal3"
+description = "Minimum space between metal3 shapes"
 type = "space"
 layer = "metal3"
 min = "70nm"
 
 [[rules]]
 name = "METALINT.3 metal2 around via1"
+description = "Minimum margin of metal2 on two opposite sides of via1"
 type = "enclosure"
 layer = "metal2"
 around = "via1"
@@ -400,6 +455,7 @@ min = "35nm"
 
 [[rules]]
 name = "METALINT.4 metal2 around via2"
+description = "Minimum margin of metal2 on two opposite sides of via2"
 type = "enclosure"
 layer = "metal2"
 around = "via2"
@@ -408,6 +464,7 @@ min = "35nm"
 
 [[rules]]
 name = "METALINT.4 metal3 around via2"
+description = "Minimum margin of metal3 on two opposite sides of via2"
 type = "enclosure"
 layer = "metal3"
 around = "via2"
@@ -416,6 +473,7 @@ min = "35nm"
 
 [[rules]]
 name = "METALINT.4 metal3 around via3"
+description = "Minimum margin of metal3 on two opposite sides of via3"
 type = "enclosure"
 layer = "metal3"
 around = "via3"
@@ -424,6 +482,7 @@ min = "35nm"
 
 [[rules]]
 name = "METALINT.5 metal2"
+description = "Minimum space between metal2 shapes wider than 90 nm and longer than 900 nm"
 type = "space"
 layer = "metal2"
 wider_than = "90nm"
@@ -432,6 +491,7 @@ min = "90nm"
 
 [[rules]]
 name = "METALINT.5 metal3"
+description = "Minimum space between metal3 shapes wider than 90 nm and longer than 900 nm"
 type = "space"
 layer = "metal3"
 wider_than = "90nm"
@@ -440,6 +500,7 @@ min = "90nm"
 
 [[rules]]
 name = "METALINT.6 metal2"
+description = "Minimum space between metal2 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal2"
 wider_than = "270nm"
@@ -448,6 +509,7 @@ min = "270nm"
 
 [[rules]]
 name = "METALINT.6 metal3"
+description = "Minimum space between metal3 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal3"
 wider_than = "270nm"
@@ -456,6 +518,7 @@ min = "270nm"
 
 [[rules]]
 name = "METALINT.7 metal2"
+description = "Minimum space between metal2 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal2"
 wider_than = "500nm"
@@ -464,6 +527,7 @@ min = "500nm"
 
 [[rules]]
 name = "METALINT.7 metal3"
+description = "Minimum space between metal3 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal3"
 wider_than = "500nm"
@@ -472,6 +536,7 @@ min = "500nm"
 
 [[rules]]
 name = "METALINT.8 metal2"
+description = "Minimum space between metal2 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal2"
 wider_than = "900nm"
@@ -480,6 +545,7 @@ min = "900nm"
 
 [[rules]]
 name = "METALINT.8 metal3"
+description = "Minimum space between metal3 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal3"
 wider_than = "900nm"
@@ -488,6 +554,7 @@ min = "900nm"
 
 [[rules]]
 name = "METALINT.9 metal2"
+description = "Minimum space between metal2 shapes wider than 1.5 µm and longer than 4 µm"
 type = "space"
 layer = "metal2"
 wider_than = "1500nm"
@@ -496,6 +563,7 @@ min = "1500nm"
 
 [[rules]]
 name = "METALINT.9 metal3"
+description = "Minimum space between metal3 shapes wider than 1.5 µm and longer than 4 µm"
 type = "space"
 layer = "metal3"
 wider_than = "1500nm"
@@ -504,90 +572,105 @@ min = "1500nm"
 
 [[rules]]
 name = "VIA2.1"
+description = "Minimum width of via2"
 type = "width"
 layer = "via2"
 min = "70nm"
 
 [[rules]]
 name = "VIA2.2"
+description = "Minimum space between via2 shapes"
 type = "space"
 layer = "via2"
 min = "85nm"
 
 [[rules]]
 name = "VIA2.3"
+description = "Via2 must be covered by metal2"
 type = "width"
 layer = "via2_outside_metal2"
 max = "0nm"
 
 [[rules]]
 name = "VIA2.4"
+description = "Via2 must be covered by metal3"
 type = "width"
 layer = "via2_outside_metal3"
 max = "0nm"
 
 [[rules]]
 name = "VIA3.1"
+description = "Minimum width of via3"
 type = "width"
 layer = "via3"
 min = "70nm"
 
 [[rules]]
 name = "VIA3.2"
+description = "Minimum space between via3 shapes"
 type = "space"
 layer = "via3"
 min = "85nm"
 
 [[rules]]
 name = "VIA3.3"
+description = "Via3 must be covered by metal3"
 type = "width"
 layer = "via3_outside_metal3"
 max = "0nm"
 
 [[rules]]
 name = "VIA3.4"
+description = "Via3 must be covered by metal4"
 type = "width"
 layer = "via3_outside_metal4"
 max = "0nm"
 
 [[rules]]
 name = "METALSMG.1 metal4"
+description = "Minimum width of metal4"
 type = "width"
 layer = "metal4"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.1 metal5"
+description = "Minimum width of metal5"
 type = "width"
 layer = "metal5"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.1 metal6"
+description = "Minimum width of metal6"
 type = "width"
 layer = "metal6"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.2 metal4"
+description = "Minimum space between metal4 shapes"
 type = "space"
 layer = "metal4"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.2 metal5"
+description = "Minimum space between metal5 shapes"
 type = "space"
 layer = "metal5"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.2 metal6"
+description = "Minimum space between metal6 shapes"
 type = "space"
 layer = "metal6"
 min = "140nm"
 
 [[rules]]
 name = "METALSMG.3 metal4 around via3"
+description = "Metal4 must cover via3 on two opposite sides"
 type = "enclosure"
 layer = "metal4"
 around = "via3"
@@ -596,6 +679,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.3 metal4 around via4"
+description = "Metal4 must cover via4 on two opposite sides"
 type = "enclosure"
 layer = "metal4"
 around = "via4"
@@ -604,6 +688,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.3 metal5 around via4"
+description = "Metal5 must cover via4 on two opposite sides"
 type = "enclosure"
 layer = "metal5"
 around = "via4"
@@ -612,6 +697,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.3 metal5 around via5"
+description = "Metal5 must cover via5 on two opposite sides"
 type = "enclosure"
 layer = "metal5"
 around = "via5"
@@ -620,6 +706,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.3 metal6 around via5"
+description = "Metal6 must cover via5 on two opposite sides"
 type = "enclosure"
 layer = "metal6"
 around = "via5"
@@ -628,6 +715,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.3 metal6 around via6"
+description = "Metal6 must cover via6 on two opposite sides"
 type = "enclosure"
 layer = "metal6"
 around = "via6"
@@ -636,6 +724,7 @@ min = "0nm"
 
 [[rules]]
 name = "METALSMG.6 metal4"
+description = "Minimum space between metal4 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal4"
 wider_than = "270nm"
@@ -644,6 +733,7 @@ min = "270nm"
 
 [[rules]]
 name = "METALSMG.6 metal5"
+description = "Minimum space between metal5 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal5"
 wider_than = "270nm"
@@ -652,6 +742,7 @@ min = "270nm"
 
 [[rules]]
 name = "METALSMG.6 metal6"
+description = "Minimum space between metal6 shapes wider than 270 nm and longer than 300 nm"
 type = "space"
 layer = "metal6"
 wider_than = "270nm"
@@ -660,6 +751,7 @@ min = "270nm"
 
 [[rules]]
 name = "METALSMG.7 metal4"
+description = "Minimum space between metal4 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal4"
 wider_than = "500nm"
@@ -668,6 +760,7 @@ min = "500nm"
 
 [[rules]]
 name = "METALSMG.7 metal5"
+description = "Minimum space between metal5 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal5"
 wider_than = "500nm"
@@ -676,6 +769,7 @@ min = "500nm"
 
 [[rules]]
 name = "METALSMG.7 metal6"
+description = "Minimum space between metal6 shapes wider than 500 nm and longer than 1.8 µm"
 type = "space"
 layer = "metal6"
 wider_than = "500nm"
@@ -684,6 +778,7 @@ min = "500nm"
 
 [[rules]]
 name = "METALSMG.8 metal4"
+description = "Minimum space between metal4 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal4"
 wider_than = "900nm"
@@ -692,6 +787,7 @@ min = "900nm"
 
 [[rules]]
 name = "METALSMG.8 metal5"
+description = "Minimum space between metal5 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal5"
 wider_than = "900nm"
@@ -700,6 +796,7 @@ min = "900nm"
 
 [[rules]]
 name = "METALSMG.8 metal6"
+description = "Minimum space between metal6 shapes wider than 900 nm and longer than 2.7 µm"
 type = "space"
 layer = "metal6"
 wider_than = "900nm"
@@ -708,72 +805,84 @@ min = "900nm"
 
 [[rules]]
 name = "VIA4.1"
+description = "Minimum width of via4"
 type = "width"
 layer = "via4"
 min = "140nm"
 
 [[rules]]
 name = "VIA4.2"
+description = "Minimum space between via4 shapes"
 type = "space"
 layer = "via4"
 min = "160nm"
 
 [[rules]]
 name = "VIA4.3"
+description = "Via4 must be covered by metal4"
 type = "width"
 layer = "via4_outside_metal4"
 max = "0nm"
 
 [[rules]]
 name = "VIA4.4"
+description = "Via4 must be covered by metal5"
 type = "width"
 layer = "via4_outside_metal5"
 max = "0nm"
 
 [[rules]]
 name = "VIA5.1"
+description = "Minimum width of via5"
 type = "width"
 layer = "via5"
 min = "140nm"
 
 [[rules]]
 name = "VIA5.2"
+description = "Minimum space between via5 shapes"
 type = "space"
 layer = "via5"
 min = "160nm"
 
 [[rules]]
 name = "VIA5.3"
+description = "Via5 must be covered by metal5"
 type = "width"
 layer = "via5_outside_metal5"
 max = "0nm"
 
 [[rules]]
 name = "VIA5.4"
+description = "Via5 must be covered by metal6"
 type = "width"
 layer = "via5_outside_metal6"
 max = "0nm"
 
 [[rules]]
 name = "VIA6.1"
+description = "Minimum width of via6"
 type = "width"
 layer = "via6"
 min = "140nm"
 
 [[rules]]
 name = "VIA6.2"
+description = "Minimum space between via6 shapes"
 type = "space"
 layer = "via6"
 min = "160nm"
 
 [[rules]]
 name = "VIA6.3"
+description = "Via6 must be covered by metal6"
 type = "width"
 layer = "via6_outside_metal6"
 max = "0nm"
 
 [[rules]]
 name = "VIA6.4"
+description = "Via6 must be covered by metal7"
 type = "width"
 layer = "via6_outside_metal7"
 max = "0nm"

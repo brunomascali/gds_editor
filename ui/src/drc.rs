@@ -23,6 +23,7 @@ pub enum DrcStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleResult {
     pub name: String,
+    pub description: Option<String>,
     pub violations: Vec<EdgeRelation>,
     pub skipped: usize,
 }
@@ -158,6 +159,7 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
     let (violations, skipped) = find_violations(cell, rule, db_unit);
     RuleResult {
         name: rule.name.clone(),
+        description: rule.description.clone(),
         violations,
         skipped,
     }
@@ -228,6 +230,7 @@ mod tests {
             };
             let rule = Rule {
                 name: "WELL.1".into(),
+                description: None,
                 relation: Relation::Overlap,
                 layers: (3, 2),
                 min: None,

@@ -3,15 +3,18 @@ use std::{collections::HashSet, time::Duration};
 use gds::EdgeRelation;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window,
+    SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     component::{
         ActiveTheme, Icon, Sizable,
         list::ListItem,
         switch::Switch,
+        tooltip::Tooltip,
         tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree},
     },
-    div, px, rgb,
+    div,
+    prelude::FluentBuilder,
+    px, rgb,
 };
 
 use crate::{
@@ -24,6 +27,7 @@ use crate::{
 
 const HIDDEN_OPACITY: f32 = 0.45;
 const ROW_HEIGHT_PX: f32 = 28.;
+const TOOLTIP_WIDTH_PX: f32 = 280.;
 
 pub struct DrcPanel {
     cell_view: Entity<CellView>,
@@ -226,24 +230,41 @@ fn rule_row(
         .items_center()
         .gap_2()
         .child(
-            Icon::new(chevron)
-                .xsmall()
-                .flex_shrink_0()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(
             div()
+                .id(format!("rule_{rule}"))
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .opacity(opacity)
-                .child(result.name.clone()),
-        )
-        .child(
-            div()
-                .opacity(opacity)
-                .text_color(rgb(colors::DRC_FAILED))
-                .child(result.violations.len().to_string()),
+                .h_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when_some(result.description.clone(), |label, description| {
+                    label.tooltip(move |window, cx| {
+                        Tooltip::new(description.clone())
+                            .max_w(px(TOOLTIP_WIDTH_PX))
+                            .build(window, cx)
+                    })
+                })
+                .child(
+                    Icon::new(chevron)
+                        .xsmall()
+                        .flex_shrink_0()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .opacity(opacity)
+                        .child(result.name.clone()),
+                )
+                .child(
+                    div()
+                        .opacity(opacity)
+                        .text_color(rgb(colors::DRC_FAILED))
+                        .child(result.violations.len().to_string()),
+                ),
         )
         .child(
             visibility_toggle(format!("toggle_rule_visibility_{rule}"), visible, cx)
@@ -383,6 +404,7 @@ mod tests {
     fn finished(skipped: usize) -> DrcStatus {
         let result = |name: &str, skipped| RuleResult {
             name: name.into(),
+            description: None,
             violations: vec![],
             skipped,
         };

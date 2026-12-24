@@ -16,6 +16,7 @@ pub enum Sides {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     pub name: String,
+    pub description: Option<String>,
     pub relation: Relation,
     pub layers: (i16, i16),
     pub min: Option<i32>,
@@ -28,6 +29,7 @@ impl Rule {
     pub fn width(name: impl Into<String>, layer: i16, min: impl IntoDbUnits, db_unit: f64) -> Self {
         Self {
             name: name.into(),
+            description: None,
             relation: Relation::Width,
             layers: (layer, layer),
             min: Some(min.into_db_units(db_unit)),
@@ -46,6 +48,7 @@ impl Rule {
     ) -> Self {
         Self {
             name: name.into(),
+            description: None,
             relation: Relation::Space,
             layers: (first_layer, second_layer),
             min: Some(min.into_db_units(db_unit)),
@@ -64,6 +67,7 @@ impl Rule {
     ) -> Self {
         Self {
             name: name.into(),
+            description: None,
             relation: Relation::Extension,
             layers: (layer, past_layer),
             min: Some(min.into_db_units(db_unit)),
@@ -82,6 +86,7 @@ impl Rule {
     ) -> Self {
         Self {
             name: name.into(),
+            description: None,
             relation: Relation::Enclosure,
             layers: (layer, around_layer),
             min: Some(min.into_db_units(db_unit)),
@@ -100,6 +105,7 @@ impl Rule {
     ) -> Self {
         Self {
             name: name.into(),
+            description: None,
             relation: Relation::Overlap,
             layers: (first_layer, second_layer),
             min: Some(min.into_db_units(db_unit)),
@@ -202,6 +208,7 @@ mod tests {
     fn rule(layers: (i16, i16)) -> Rule {
         Rule {
             name: "min width".into(),
+            description: None,
             relation: Relation::Width,
             layers,
             min: Some(650),
