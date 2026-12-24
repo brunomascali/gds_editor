@@ -25,6 +25,7 @@ pub const HOVER: u32 = 0xf2f2f3;
 const HOVER_ALPHA: u32 = 0x99;
 pub const DRC_PASSED: u32 = 0x4ade80;
 pub const DRC_FAILED: u32 = 0xf87171;
+const AREA_ALPHA: u32 = 0x1a;
 const ERASER_ALPHA: u32 = 0xb3;
 const VIOLATION: u32 = 0xff0000;
 const VIOLATION_ALPHA: u32 = 0x40;
@@ -148,6 +149,10 @@ pub fn violation_color() -> Rgba {
 
 pub fn violation_outline_color() -> Rgba {
     rgba((VIOLATION << 8) | 0xff)
+}
+
+pub fn area_color() -> Rgba {
+    rgba((SELECTION << 8) | AREA_ALPHA)
 }
 
 pub fn eraser_color() -> Rgba {

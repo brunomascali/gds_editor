@@ -57,11 +57,7 @@ impl Cell {
         self.add_elements(replacement.indices, replacement.elements);
     }
 
-    pub(crate) fn replace(
-        &mut self,
-        mut indices: Vec<usize>,
-        boundaries: Vec<Boundary>,
-    ) -> Replacement {
+    pub fn replace(&mut self, mut indices: Vec<usize>, boundaries: Vec<Boundary>) -> Replacement {
         indices.sort_unstable_by(|a, b| b.cmp(a));
         let elements = self.remove_elements(indices.iter().copied());
         let added = boundaries.len();

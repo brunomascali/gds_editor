@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gds::{Cell, EdgeRelation, Relation, RelationScanner, Rule, RuleFile};
+use gds::{Cell, EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum DrcStatus {
@@ -26,28 +26,37 @@ pub struct RuleResult {
 
 impl DrcStatus {
     pub fn run(cell: &Cell, rules_path: &str, db_unit: f64) -> Self {
+        println!("Running DRC on {}", cell.name);
+        let status = Self::check(cell, rules_path, db_unit, print_failures);
+        match &status {
+            Self::Finished { elapsed, .. } => println!(
+                "DRC finished with {} violations in {elapsed:.2?}",
+                status.violation_count()
+            ),
+            Self::Failed(error) => println!("{error}"),
+            _ => {}
+        }
+        status
+    }
+
+    pub fn refresh(cell: &Cell, rules_path: &str, db_unit: f64) -> Self {
+        Self::check(cell, rules_path, db_unit, |_, _, _| {})
+    }
+
+    fn check(cell: &Cell, rules_path: &str, db_unit: f64, report: Report) -> Self {
         let start = Instant::now();
         match RuleFile::read(rules_path) {
             Ok(file) => {
-                println!("Running DRC on {}", cell.name);
                 let cell = file.with_derived_layers(cell);
                 let results = file
                     .rules(db_unit)
                     .iter()
-                    .map(|rule| check_rule(&cell, rule, db_unit))
+                    .map(|rule| check_rule(&cell, rule, db_unit, report))
                     .collect();
                 let elapsed = start.elapsed();
-                let status = Self::Finished { results, elapsed };
-                println!(
-                    "DRC finished with {} violations in {elapsed:.2?}",
-                    status.violation_count()
-                );
-                status
+                Self::Finished { results, elapsed }
             }
-            Err(error) => {
-                println!("Error reading {rules_path}: {error}");
-                Self::Failed(format!("Could not read {rules_path}: {error}"))
-            }
+            Err(error) => Self::Failed(format!("Could not read {rules_path}: {error}")),
         }
     }
 
@@ -90,68 +99,64 @@ impl DrcStatus {
     }
 }
 
-fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
+type Elements = (usize, Option<usize>);
+type Report = fn(&Rule, &[(Elements, EdgeRelation)], &[usize]);
+
+pub fn find_violations(
+    cell: &Cell,
+    rule: &Rule,
+    db_unit: f64,
+) -> (Vec<(Elements, EdgeRelation)>, Vec<usize>) {
     let scanner = RelationScanner::new(cell, rule.scan_distance(), db_unit);
-    let (relations, unsupported): (Vec<_>, _) = match rule.relation {
-        Relation::Width => {
-            let scan = scanner.widths(rule.layers.0);
-            let relations = scan
-                .relations
-                .into_iter()
-                .map(|(index, width)| (index.to_string(), width))
-                .collect();
-            (relations, scan.unsupported)
-        }
-        Relation::Space => {
-            let scan = match rule.wide {
-                Some(wide) => scanner.wide_spaces(rule.layers.0, wide),
-                None => scanner.spaces(rule.layers.0, rule.layers.1),
-            };
-            let relations = scan
-                .relations
-                .into_iter()
-                .map(|((first, second), space)| (format!("{first} - {second}"), space))
-                .collect();
-            (relations, scan.unsupported)
-        }
+    let (first, second) = rule.layers;
+    let (relations, unsupported) = match rule.relation {
+        Relation::Width => single(scanner.widths(first)),
+        Relation::Enclosure => single(scanner.enclosures(first, second)),
+        Relation::Extension => pair(scanner.extensions(first, second)),
+        Relation::Space => pair(match rule.wide {
+            Some(wide) => scanner.wide_spaces(first, wide),
+            None => scanner.spaces(first, second),
+        }),
         Relation::Overlap => {
-            let mut scan = scanner.overlaps(rule.layers.0, rule.layers.1);
+            let mut scan = scanner.overlaps(first, second);
             if rule.max.is_some() {
-                let full = scanner.full_overlaps(rule.layers.0, rule.layers.1);
+                let full = scanner.full_overlaps(first, second);
                 scan.relations.extend(full.relations);
             }
-            let relations = scan
-                .relations
-                .into_iter()
-                .map(|((first, second), overlap)| (format!("{first} - {second}"), overlap))
-                .collect();
-            (relations, scan.unsupported)
-        }
-        Relation::Enclosure => {
-            let scan = scanner.enclosures(rule.layers.0, rule.layers.1);
-            let relations = scan
-                .relations
-                .into_iter()
-                .map(|(index, enclosure)| (index.to_string(), enclosure))
-                .collect();
-            (relations, scan.unsupported)
-        }
-        Relation::Extension => {
-            let scan = scanner.extensions(rule.layers.0, rule.layers.1);
-            let relations = scan
-                .relations
-                .into_iter()
-                .map(|((first, second), extension)| (format!("{first} - {second}"), extension))
-                .collect();
-            (relations, scan.unsupported)
+            pair(scan)
         }
     };
+    let violations = rule.violations(&relations).into_iter().copied().collect();
+    (violations, unsupported)
+}
 
-    let mut violations = vec![];
-    for (elements, relation) in rule.violations(&relations) {
-        violations.push(*relation);
+fn single(scan: Scan) -> (Vec<(Elements, EdgeRelation)>, Vec<usize>) {
+    let relations = scan.relations.into_iter();
+    let relations = relations.map(|(index, relation)| ((index, None), relation));
+    (relations.collect(), scan.unsupported)
+}
+
+fn pair(scan: Scan<(usize, usize)>) -> (Vec<(Elements, EdgeRelation)>, Vec<usize>) {
+    let relations = scan.relations.into_iter();
+    let relations = relations.map(|((first, second), relation)| ((first, Some(second)), relation));
+    (relations.collect(), scan.unsupported)
+}
+
+fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64, report: Report) -> RuleResult {
+    let (found, unsupported) = find_violations(cell, rule, db_unit);
+    report(rule, &found, &unsupported);
+    RuleResult {
+        name: rule.name.clone(),
+        violations: found.into_iter().map(|(_, relation)| relation).collect(),
+        skipped: unsupported.len(),
+    }
+}
+
+fn print_failures(rule: &Rule, found: &[(Elements, EdgeRelation)], unsupported: &[usize]) {
+    for ((first, second), relation) in found {
+        let second = second.map_or(String::new(), |second| format!(" - {second}"));
         println!(
-            "{} failed on element {elements}: {}",
+            "{} failed on element {first}{second}: {}",
             rule.name, relation.distance
         );
     }
@@ -160,12 +165,6 @@ fn check_rule(cell: &Cell, rule: &Rule, db_unit: f64) -> RuleResult {
             "{} skipped elements with diagonal edges: {unsupported:?}",
             rule.name
         );
-    }
-
-    RuleResult {
-        name: rule.name.clone(),
-        violations,
-        skipped: unsupported.len(),
     }
 }
 
@@ -198,7 +197,7 @@ mod tests {
         DrcStatus::Finished {
             results: rules
                 .iter()
-                .map(|rule| check_rule(&cell, rule, 1e-9))
+                .map(|rule| check_rule(&cell, rule, 1e-9, print_failures))
                 .collect(),
             elapsed: Duration::ZERO,
         }
@@ -241,7 +240,9 @@ mod tests {
                 sides: Sides::All,
                 wide: None,
             };
-            check_rule(&cell, &rule, 1e-9).violations.len()
+            check_rule(&cell, &rule, 1e-9, print_failures)
+                .violations
+                .len()
         };
         assert_eq!(violations(square(0, 100, 100, 200)), 0);
         assert_eq!(violations(square(0, 95, 100, 200)), 1);

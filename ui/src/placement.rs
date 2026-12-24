@@ -1,20 +1,52 @@
-use std::{cell::Cell, collections::HashSet, rc::Rc};
+use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
 
-use gds::{Boundary, Edge, Point};
-use gpui_kit::{Context, Entity, IntoElement, Render, Styled, Window, canvas};
+use gds::{Boundary, Edge, EdgeRelation, Point, Replacement, RuleFile};
+use gpui_kit::{
+    App, AppContext, Bounds, Context, Entity, IntoElement, Pixels, Render, Styled, Task, Window,
+    canvas, point, px, rgb,
+};
 
 use crate::{
-    cell_view::CellView,
-    grid, painter, ruler,
+    cell_view::{CellView, RULES_PATH},
+    colors, grid,
+    labels::{self, Label},
+    live_drc::{Change, LiveViolation, worst_of_each_rule},
+    painter, ruler,
     toolbar::{DrawMode, Tool},
     viewport::Viewport,
 };
+
+const MAX_VIOLATION_LINES: usize = 4;
+const VIOLATION_LINE_HEIGHT_PX: f32 = 16.0;
+const VIOLATION_GAP_PX: f32 = 18.0;
 
 #[derive(Debug, Default)]
 pub struct Pointer {
     pub position: Option<Point>,
 }
 
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Draw(DrawMode),
+    Replace(Vec<usize>),
+}
+
+impl Edit {
+    pub fn apply(self, cell: &mut gds::Cell, mut shapes: Vec<Boundary>) -> Option<Replacement> {
+        let mode = match self {
+            Self::Replace(indices) => return Some(cell.replace(indices, shapes)),
+            Self::Draw(mode) => mode,
+        };
+        let shape = shapes.pop()?;
+        match mode {
+            DrawMode::Draw => Some(cell.add_boundary(shape)),
+            DrawMode::Merge => cell.merge_boundary(shape),
+            DrawMode::Erase => cell.erase_boundary(&shape),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum Placement {
     Draw {
         mode: DrawMode,
@@ -82,8 +114,14 @@ pub struct Preview {
 }
 
 impl Preview {
-    fn paint(self, window: &mut Window) {
-        let Some(vp) = self.viewport.get() else {
+    fn shapes(&self, window: &Window) -> Option<Vec<Boundary>> {
+        let mouse = self.viewport.get()?.screen_to_cell(window.mouse_position());
+        let square = window.modifiers().shift;
+        Some(self.placement.clone().shapes(mouse, self.snap_step, square))
+    }
+
+    fn paint(self, window: &mut Window, failed: bool) {
+        let Some((vp, shapes)) = self.viewport.get().zip(self.shapes(window)) else {
             return;
         };
         let selected = matches!(
@@ -97,20 +135,30 @@ impl Preview {
                 ..
             }
         );
-        let mouse = vp.screen_to_cell(window.mouse_position());
-        let shapes = self
-            .placement
-            .shapes(mouse, self.snap_step, window.modifiers().shift);
         if erasing {
             painter::paint_eraser(window, &vp, &shapes);
             return;
         }
-        painter::paint_placement(window, &vp, &shapes, &self.highlighted_layers, selected);
+        let outline = match (failed, selected) {
+            (true, _) => Some(colors::DRC_FAILED),
+            (false, true) => Some(colors::SELECTION),
+            (false, false) => None,
+        };
+        painter::paint_placement(window, &vp, &shapes, &self.highlighted_layers, outline);
     }
+}
+
+#[derive(Default)]
+struct LiveCheck {
+    rules: Option<Arc<RuleFile>>,
+    running: Option<Task<()>>,
+    checked: Vec<Boundary>,
+    violations: Vec<LiveViolation>,
 }
 
 pub struct PlacementPreview {
     cell_view: Entity<CellView>,
+    live_check: LiveCheck,
 }
 
 impl PlacementPreview {
@@ -123,22 +171,136 @@ impl PlacementPreview {
             }
         })
         .detach();
-        Self { cell_view }
+        Self {
+            cell_view,
+            live_check: LiveCheck::default(),
+        }
+    }
+
+    fn update_live_check(
+        &mut self,
+        preview: Option<&Preview>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cell_view = self.cell_view.read(cx);
+        let shapes = preview
+            .filter(|_| cell_view.is_live_drc())
+            .and_then(|preview| preview.shapes(window));
+        let Some(shapes) = shapes else {
+            self.live_check = LiveCheck::default();
+            return;
+        };
+        let check = &mut self.live_check;
+        if check.running.is_some() || check.checked == shapes {
+            return;
+        }
+        if shapes.is_empty() {
+            check.checked.clear();
+            check.violations.clear();
+            return;
+        }
+
+        let rules = check.rules.get_or_insert_with(|| {
+            let rules = RuleFile::read(RULES_PATH).unwrap_or_else(|error| {
+                println!("Live DRC could not read {RULES_PATH}: {error}");
+                RuleFile::default()
+            });
+            Arc::new(rules)
+        });
+        let rules = rules.clone();
+        let cell = cell_view.get_cell(cx).clone();
+        let edit = cell_view.pending_edit();
+        let db_unit = cell_view.db_unit(cx);
+        let check = cx.background_spawn({
+            let shapes = shapes.clone();
+            async move {
+                Change::new(cell, |cell| edit.apply(cell, shapes))
+                    .map(|change| change.new_violations(&rules, db_unit))
+                    .unwrap_or_default()
+            }
+        });
+        self.live_check.running = Some(cx.spawn(async move |this, cx| {
+            let violations = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.live_check.running = None;
+                this.live_check.checked = shapes;
+                this.live_check.violations = violations;
+                cx.notify();
+            });
+        }));
+    }
+}
+
+fn paint_violations(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    vp: &Viewport,
+    violations: &[LiveViolation],
+    db_unit: f64,
+) {
+    let relations: Vec<EdgeRelation> = violations.iter().map(|v| v.relation).collect();
+    painter::paint_violations(window, vp, &relations);
+
+    let worst = worst_of_each_rule(violations);
+    let mut lines: Vec<String> = worst
+        .iter()
+        .take(MAX_VIOLATION_LINES)
+        .map(|violation| violation.text(db_unit))
+        .collect();
+    if worst.len() > lines.len() {
+        lines.push(format!("+{} more", worst.len() - lines.len()));
+    }
+
+    let mouse = window.mouse_position();
+    let (gap, anchor) = if mouse.x > bounds.center().x {
+        (-VIOLATION_GAP_PX, (1., 0.))
+    } else {
+        (VIOLATION_GAP_PX, (0., 0.))
+    };
+    for (i, text) in lines.into_iter().enumerate() {
+        let down = VIOLATION_GAP_PX + i as f32 * VIOLATION_LINE_HEIGHT_PX;
+        let label = Label {
+            position: mouse + point(px(gap), px(down)),
+            anchor,
+            text,
+            color: rgb(colors::DRC_FAILED).into(),
+        };
+        labels::paint_label(window, cx, bounds, label);
     }
 }
 
 impl Render for PlacementPreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.cell_view.read(cx).preview(cx);
+        self.update_live_check(preview.as_ref(), window, cx);
+        let violations: Vec<LiveViolation> = self
+            .live_check
+            .violations
+            .iter()
+            .filter(|violation| self.cell_view.read(cx).is_rule_visible(&violation.rule))
+            .cloned()
+            .collect();
         let cell_view = self.cell_view.clone();
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 if let Some(preview) = preview {
-                    preview.paint(window);
+                    preview.paint(window, !violations.is_empty());
                 }
                 let (mouse, straight) = (window.mouse_position(), window.modifiers().shift);
                 let cell_view = cell_view.read(cx);
+                if let Some((vp, area)) = cell_view.viewport().zip(cell_view.selection_area()) {
+                    painter::paint_area(window, &vp, &area);
+                }
+                if let Some(vp) = cell_view.viewport()
+                    && !violations.is_empty()
+                {
+                    let db_unit = cell_view.db_unit(cx);
+                    paint_violations(window, cx, bounds, &vp, &violations, db_unit);
+                    return;
+                }
                 if cell_view.tool() != Tool::Ruler
                     || cell_view.pointer().read(cx).position.is_none()
                 {

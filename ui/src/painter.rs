@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 
-use gds::{Boundary, Edge, EdgeRelation, Element};
+use gds::{Boundary, Edge, EdgeRelation, Element, Rect};
 use gpui_kit::{
-    Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, Rgba, Window, px, rgb,
+    BorderStyle, Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, Rgba,
+    Window, fill, outline, px, rgb,
 };
 
 use crate::{
@@ -136,24 +137,33 @@ pub fn paint_placement(
     vp: &Viewport,
     shapes: &[Boundary],
     highlighted_layers: &HashSet<i16>,
-    selected: bool,
+    outline: Option<u32>,
 ) {
     let mut paths = PathsByLayer::new();
     let mut selection = PathBuilder::stroke(px(SELECTION_WIDTH_PX));
     for shape in shapes {
         let points = to_screen(vp, shape);
         add_shape(&mut paths, shape.layer, &points, highlighted_layers);
-        if selected {
+        if outline.is_some() {
             trace(&mut selection, points);
         }
     }
     paint_layers(window, paths, highlighted_layers);
-    if selected
+    if let Some(color) = outline
         && !shapes.is_empty()
         && let Ok(path) = selection.build()
     {
-        window.paint_path(path, rgb(colors::SELECTION));
+        window.paint_path(path, rgb(color));
     }
+}
+
+pub fn paint_area(window: &mut Window, vp: &Viewport, area: &Rect) {
+    let area = Bounds::from_corners(
+        vp.cell_to_screen(gds::Point::new(area.min.x, area.max.y)),
+        vp.cell_to_screen(gds::Point::new(area.max.x, area.min.y)),
+    );
+    window.paint_quad(fill(area, colors::area_color()));
+    window.paint_quad(outline(area, rgb(colors::SELECTION), BorderStyle::Dashed));
 }
 
 pub fn paint_eraser(window: &mut Window, vp: &Viewport, shapes: &[Boundary]) {

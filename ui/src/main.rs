@@ -8,6 +8,7 @@ mod grid;
 mod labels;
 mod layers;
 mod leftmenu;
+mod live_drc;
 mod painter;
 mod placement;
 mod rightmenu;

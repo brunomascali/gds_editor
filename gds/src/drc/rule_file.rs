@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::Path,
 };
@@ -14,7 +14,7 @@ use crate::{Cell, IntoDbUnits, Length};
 
 const LENGTH_TOLERANCE_NM: f64 = 1e-6;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RuleFile {
     layers: HashMap<String, i16>,
     derived: Vec<DerivedLayer>,
@@ -154,6 +154,54 @@ impl RuleFile {
             derived.add_to(&mut cell);
         }
         cell
+    }
+
+    pub fn affected_by(&self, changed: &BTreeSet<i16>) -> Self {
+        let mut affected = changed.clone();
+        for derived in &self.derived {
+            let (first, second) = derived.inputs;
+            if affected.contains(&first) || affected.contains(&second) {
+                affected.insert(derived.layer);
+            }
+        }
+        let rules: Vec<_> = self
+            .rules
+            .iter()
+            .filter(|rule| {
+                self.layer_numbers(rule)
+                    .iter()
+                    .any(|l| affected.contains(l))
+            })
+            .cloned()
+            .collect();
+
+        let mut file = Self {
+            layers: self.layers.clone(),
+            derived: self.derived.clone(),
+            rules,
+        };
+        let needed = file.input_layers();
+        file.derived
+            .retain(|derived| needed.contains(&derived.layer));
+        file
+    }
+
+    pub fn input_layers(&self) -> BTreeSet<i16> {
+        let mut needed: BTreeSet<i16> = self
+            .rules
+            .iter()
+            .flat_map(|rule| self.layer_numbers(rule))
+            .collect();
+        for derived in self.derived.iter().rev() {
+            if needed.contains(&derived.layer) {
+                needed.extend(<[_; 2]>::from(derived.inputs));
+            }
+        }
+        needed
+    }
+
+    fn layer_numbers(&self, rule: &RuleDefinition) -> [i16; 2] {
+        <[_; 2]>::from(rule.layers()).map(|name| self.layers[name])
     }
 
     pub fn rules(&self, db_unit: f64) -> Vec<Rule> {

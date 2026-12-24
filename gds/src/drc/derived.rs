@@ -15,9 +15,9 @@ pub(super) enum Derivation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct DerivedLayer {
-    layer: i16,
+    pub(super) layer: i16,
     operation: BooleanOperation,
-    inputs: (i16, i16),
+    pub(super) inputs: (i16, i16),
 }
 
 impl Derivation {

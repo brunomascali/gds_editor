@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use gpui_kit::{
     Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, component::ActiveTheme, div, px, rgb,
+    StatefulInteractiveElement, Styled, Window,
+    component::{ActiveTheme, Sizable, switch::Switch},
+    div, px, rgb,
 };
 
 use crate::{
@@ -22,6 +24,29 @@ impl DrcPanel {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
         Self { cell_view }
+    }
+
+    fn live_row(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let cell_view = self.cell_view.clone();
+
+        div()
+            .w_full()
+            .h(px(28.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_color(rgb(colors::SELECTION))
+            .child("Check while editing")
+            .child(
+                Switch::new("live-drc")
+                    .small()
+                    .color(rgb(colors::ACCENT))
+                    .checked(self.cell_view.read(cx).is_live_drc())
+                    .on_change(move |live, _, cx| {
+                        cell_view.update(cx, |view, cx| view.set_live_drc(*live, cx))
+                    }),
+            )
     }
 
     fn rule_row(
@@ -94,6 +119,7 @@ impl Render for DrcPanel {
             .flex()
             .flex_col()
             .text_size(px(13.))
+            .child(self.live_row(cx))
             .child(
                 div()
                     .w_full()

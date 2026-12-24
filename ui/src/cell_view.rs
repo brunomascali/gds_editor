@@ -10,8 +10,8 @@ use gds::{Library, Rect};
 use gpui_kit::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
     HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent, StatefulInteractiveElement,
-    Styled, Task, Window, canvas, div,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent,
+    StatefulInteractiveElement, Styled, Task, Window, canvas, div,
     prelude::{FluentBuilder, IntoElement},
     px,
 };
@@ -21,7 +21,7 @@ use crate::{
     drc::DrcStatus,
     grid, labels, layers,
     painter::{self, Overlay},
-    placement::{Placement, Pointer, Preview, opposite_corner},
+    placement::{Edit, Placement, Pointer, Preview, opposite_corner},
     ruler::{self, Ruler, Snap},
     stretch::{EdgeDrag, Grip},
     toolbar::{DrawMode, Tool},
@@ -30,7 +30,7 @@ use crate::{
 };
 
 pub const SAVE_PATH: &str = "./AND2_X1.gds";
-const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
+pub const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
@@ -45,6 +45,7 @@ pub struct CellView {
     hovered: Option<usize>,
     grip: Option<Grip>,
     edge_drag: Option<EdgeDrag>,
+    area_drag: Option<(gds::Point, gds::Point)>,
     hidden_layers: HashSet<i16>,
     show_labels: bool,
     active_layer: Option<i16>,
@@ -58,6 +59,8 @@ pub struct CellView {
     history: Vec<HistoryEntry>,
     extents: Rect,
     drc: DrcStatus,
+    live_drc: bool,
+    refresh: Option<Task<()>>,
     hidden_rules: HashSet<String>,
     violations_lit: bool,
     blink: Option<Task<()>>,
@@ -75,7 +78,11 @@ pub struct CellView {
 impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, _, cx| {
-            this.drc.invalidate();
+            if this.live_drc {
+                this.refresh_drc(cx);
+            } else {
+                this.drc.invalidate();
+            }
             this.grip = None;
             this.edge_drag = None;
             cx.notify();
@@ -92,6 +99,7 @@ impl CellView {
             hovered: None,
             grip: None,
             edge_drag: None,
+            area_drag: None,
             hidden_layers: HashSet::from(layers::HIDDEN_BY_DEFAULT),
             show_labels: true,
             active_layer: None,
@@ -105,6 +113,8 @@ impl CellView {
             history: vec![],
             extents,
             drc: DrcStatus::NotRun,
+            live_drc: true,
+            refresh: None,
             hidden_rules: HashSet::new(),
             violations_lit: true,
             blink: None,
@@ -136,9 +146,11 @@ impl CellView {
         self.selected.clear();
         self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
+        self.refresh = None;
         self.hovered = None;
         self.grip = None;
         self.edge_drag = None;
+        self.area_drag = None;
         self.set_pointer(None, cx);
         self.move_anchor = None;
         self.draw_anchor = None;
@@ -265,6 +277,7 @@ impl CellView {
             || self.move_anchor.is_some()
             || self.ruler_anchor.is_some()
             || self.stretching().is_some()
+            || self.area_drag.is_some()
     }
 
     pub fn follows_pointer(&self) -> bool {
@@ -305,6 +318,14 @@ impl CellView {
             layer,
             anchor,
         })
+    }
+
+    pub fn pending_edit(&self) -> Edit {
+        if self.draw_anchor.is_some() {
+            Edit::Draw(self.draw_mode)
+        } else {
+            Edit::Replace(self.lifted().into_iter().collect())
+        }
     }
 
     pub fn preview(&self, cx: &App) -> Option<Preview> {
@@ -348,6 +369,7 @@ impl CellView {
         self.hovered = None;
         self.grip = None;
         self.edge_drag = None;
+        self.area_drag = None;
         self.move_anchor = None;
         self.draw_anchor = None;
         self.ruler_anchor = None;
@@ -460,6 +482,60 @@ impl CellView {
         }
     }
 
+    fn drag_area(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
+        let Some((press, viewport)) = self.press_position.zip(self.viewport.get()) else {
+            return;
+        };
+        let end = viewport.screen_to_cell(position);
+        if let Some(area) = &mut self.area_drag {
+            area.1 = end;
+        } else if is_drag(press, position) {
+            self.area_drag = Some((viewport.screen_to_cell(press), end));
+            self.hovered = None;
+            cx.notify();
+        }
+    }
+
+    pub fn selection_area(&self) -> Option<Rect> {
+        let (a, b) = self.area_drag?;
+        Some(Rect {
+            min: gds::Point::new(a.x.min(b.x), a.y.min(b.y)),
+            max: gds::Point::new(a.x.max(b.x), a.y.max(b.y)),
+        })
+    }
+
+    fn cancel_area_drag(&mut self) -> bool {
+        if self.area_drag.take().is_none() {
+            return false;
+        }
+        self.cancel_press();
+        self.skip_click = true;
+        true
+    }
+
+    fn finish_area_drag(&mut self, cx: &mut Context<Self>, add: bool) {
+        let area = self.selection_area();
+        if !self.cancel_area_drag() {
+            return;
+        }
+        let found: Vec<usize> = area
+            .iter()
+            .flat_map(|area| self.get_cell(cx).boundaries_inside(area))
+            .filter(|(_, boundary)| self.is_layer_visible(boundary.layer))
+            .map(|(index, _)| index)
+            .collect();
+        if !add {
+            self.selected.clear();
+        }
+        self.selected.extend(found);
+        cx.notify();
+    }
+
+    fn finish_drag(&mut self, cx: &mut Context<Self>, shift: bool) {
+        self.finish_edge_drag(cx);
+        self.finish_area_drag(cx, shift);
+    }
+
     fn cancel_edge_drag(&mut self) -> Option<EdgeDrag> {
         let drag = self.edge_drag.take().filter(|drag| drag.started)?;
         self.cancel_press();
@@ -497,8 +573,39 @@ impl CellView {
 
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
         let db_unit = self.db_unit(cx);
+        self.refresh = None;
         self.drc = DrcStatus::run(self.get_cell(cx), RULES_PATH, db_unit);
         self.start_blinking(cx);
+        cx.notify();
+    }
+
+    fn refresh_drc(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.drc, DrcStatus::NotRun | DrcStatus::Failed(_)) {
+            return;
+        }
+        let cell = self.get_cell(cx).clone();
+        let db_unit = self.db_unit(cx);
+        let check =
+            cx.background_spawn(async move { DrcStatus::refresh(&cell, RULES_PATH, db_unit) });
+        self.refresh = Some(cx.spawn(async move |this, cx| {
+            let status = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.drc = status;
+                this.start_blinking(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn is_live_drc(&self) -> bool {
+        self.live_drc
+    }
+
+    pub fn set_live_drc(&mut self, live: bool, cx: &mut Context<Self>) {
+        self.live_drc = live;
+        if live && self.drc == DrcStatus::Outdated {
+            self.refresh_drc(cx);
+        }
         cx.notify();
     }
 
@@ -710,11 +817,7 @@ impl CellView {
         self.draw_anchor = None;
         let replacement = self.library.update(cx, |library, cx| {
             let cell = library.cell_mut(&self.current_cell)?;
-            let replacement = match self.draw_mode {
-                DrawMode::Draw => cell.add_boundary(rectangle),
-                DrawMode::Merge => cell.merge_boundary(rectangle)?,
-                DrawMode::Erase => cell.erase_boundary(&rectangle)?,
-            };
+            let replacement = Edit::Draw(self.draw_mode).apply(cell, vec![rectangle])?;
             cx.notify();
             Some(replacement)
         });
@@ -772,7 +875,7 @@ impl CellView {
     }
 
     pub fn cancel_placement(&mut self, cx: &mut Context<Self>) {
-        if self.cancel_edge_drag().is_some() {
+        if self.cancel_edge_drag().is_some() || self.cancel_area_drag() {
             cx.notify();
             return;
         }
@@ -794,7 +897,10 @@ impl CellView {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.cancel_edge_drag().is_some() || self.ruler_anchor.take().is_some() {
+        if self.cancel_edge_drag().is_some()
+            || self.cancel_area_drag()
+            || self.ruler_anchor.take().is_some()
+        {
             cx.notify();
             return;
         }
@@ -931,11 +1037,15 @@ impl Render for CellView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _window, cx| this.finish_edge_drag(cx)),
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    this.finish_drag(cx, event.modifiers.shift)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _window, cx| this.finish_edge_drag(cx)),
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    this.finish_drag(cx, event.modifiers.shift)
+                }),
             )
             .on_mouse_down(
                 MouseButton::Middle,
@@ -948,7 +1058,7 @@ impl Render for CellView {
                 cx.listener(|this, _, _window, _cx| this.cancel_press()),
             )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                this.finish_edge_drag(cx);
+                this.finish_drag(cx, event.modifiers().shift);
                 if std::mem::take(&mut this.skip_click) || std::mem::take(&mut this.panning) {
                     return;
                 }
@@ -957,10 +1067,12 @@ impl Render for CellView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 if event.dragging() && this.edge_drag.is_some() {
                     this.drag_edge(cx, event.position);
+                } else if event.dragging() && this.tool() == Tool::Select && !this.panning {
+                    this.drag_area(cx, event.position);
                 } else if event.dragging() || event.pressed_button == Some(MouseButton::Middle) {
                     this.move_around(cx, event);
                 } else {
-                    this.finish_edge_drag(cx);
+                    this.finish_drag(cx, event.modifiers.shift);
                     this.update_hover(cx, event.position);
                 }
                 this.update_cursor(cx, event.position);

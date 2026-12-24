@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     element::{Boundary, Element},
+    library::Rect,
     point::Point,
 };
 
@@ -40,6 +41,21 @@ impl Cell {
             .enumerate()
             .filter_map(move |(i, element)| match element {
                 Element::Boundary(boundary) if boundary.contains(p) => Some((i, boundary)),
+                _ => None,
+            })
+    }
+
+    pub fn boundaries_inside(&self, area: &Rect) -> impl Iterator<Item = (usize, &Boundary)> {
+        let is_inside = |p: &Point| {
+            (area.min.x..=area.max.x).contains(&p.x) && (area.min.y..=area.max.y).contains(&p.y)
+        };
+        self.elements
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, element)| match element {
+                Element::Boundary(boundary) if boundary.coordinates.iter().all(is_inside) => {
+                    Some((i, boundary))
+                }
                 _ => None,
             })
     }
@@ -134,6 +150,22 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(hits, vec![0, 3]);
+    }
+
+    #[test]
+    fn boundaries_inside_are_completely_covered_by_the_area() {
+        let cell = cell(vec![
+            rect(1, 0, 0, 10, 10),
+            text("label"),
+            rect(2, 5, 5, 30, 10),
+            rect(3, 0, 5, 20, 20),
+        ]);
+        let area = Rect {
+            min: Point::new(0, 0),
+            max: Point::new(20, 20),
+        };
+        let found: Vec<usize> = cell.boundaries_inside(&area).map(|(i, _)| i).collect();
+        assert_eq!(found, [0, 3]);
     }
 
     #[test]
