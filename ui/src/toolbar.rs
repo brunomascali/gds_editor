@@ -25,6 +25,13 @@ pub enum Tool {
     Select,
     Move,
     Draw,
+    Ruler,
+}
+
+impl Tool {
+    pub fn places_points(self) -> bool {
+        matches!(self, Self::Draw | Self::Ruler)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -204,13 +211,21 @@ impl Render for Toolbar {
                         cx,
                     ))
                     .child(self.draw_button(cx))
+                    .child(self.tool_button(
+                        "tool-ruler",
+                        "Ruler",
+                        IconName::Ruler,
+                        "Measure between two clicks (Shift for a straight line, Esc removes all rulers)",
+                        Tool::Ruler,
+                        cx,
+                    ))
                     .content(divider())
                     .child(
                         self.action_button(
                             "undo",
                             "Undo",
                             IconName::Undo2,
-                            "Undo the last edit (Ctrl+Z)",
+                            "Undo the last edit or measurement (Ctrl+Z)",
                             |view, cx| view.undo(cx),
                         )
                         .disabled(!can_undo),

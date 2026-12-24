@@ -11,6 +11,7 @@ mod leftmenu;
 mod painter;
 mod placement;
 mod rightmenu;
+mod ruler;
 mod toolbar;
 mod units;
 mod viewport;

@@ -1,8 +1,11 @@
 use gds::{Element, Point, Replacement};
 
-pub struct HistoryEntry {
-    pub cell: String,
-    pub action: Action,
+use crate::ruler::Ruler;
+
+pub enum HistoryEntry {
+    Edit { cell: String, action: Action },
+    RulerAdded,
+    RulersCleared(Vec<Ruler>),
 }
 
 pub enum Action {

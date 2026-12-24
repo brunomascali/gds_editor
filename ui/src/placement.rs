@@ -3,7 +3,12 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 use gds::{Boundary, Point};
 use gpui_kit::{Context, Entity, IntoElement, Render, Styled, Window, canvas};
 
-use crate::{cell_view::CellView, grid, painter, toolbar::DrawMode, viewport::Viewport};
+use crate::{
+    cell_view::CellView,
+    grid, painter, ruler,
+    toolbar::{DrawMode, Tool},
+    viewport::Viewport,
+};
 
 #[derive(Debug, Default)]
 pub struct Pointer {
@@ -98,7 +103,7 @@ impl PlacementPreview {
         let pointer = cell_view.read(cx).pointer().clone();
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
         cx.observe(&pointer, |this, _, cx| {
-            if this.cell_view.read(cx).is_placing() {
+            if this.cell_view.read(cx).follows_pointer() {
                 cx.notify();
             }
         })
@@ -110,11 +115,27 @@ impl PlacementPreview {
 impl Render for PlacementPreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.cell_view.read(cx).preview(cx);
+        let cell_view = self.cell_view.clone();
         canvas(
             |_, _, _| (),
-            move |_, _, window, _| {
+            move |bounds, _, window, cx| {
                 if let Some(preview) = preview {
                     preview.paint(window);
+                }
+                let (mouse, straight) = (window.mouse_position(), window.modifiers().shift);
+                let cell_view = cell_view.read(cx);
+                if cell_view.tool() != Tool::Ruler
+                    || cell_view.pointer().read(cx).position.is_none()
+                {
+                    return;
+                }
+                let db_unit = cell_view.db_unit(cx);
+                if let Some(vp) = cell_view.viewport()
+                    && let Some(snap) = cell_view.ruler_snap(cx, mouse, straight)
+                {
+                    let ruler = cell_view.ruler_to(snap.point);
+                    ruler::paint(window, cx, bounds, &vp, ruler.as_slice(), db_unit);
+                    ruler::paint_snap(window, &vp, snap);
                 }
             },
         )

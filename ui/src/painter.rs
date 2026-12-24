@@ -274,7 +274,7 @@ pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRe
     }
 }
 
-fn segment(path: &mut PathBuilder, from: Point<Pixels>, to: Point<Pixels>) {
+pub fn segment(path: &mut PathBuilder, from: Point<Pixels>, to: Point<Pixels>) {
     path.move_to(from);
     path.line_to(to);
 }

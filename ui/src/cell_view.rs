@@ -22,6 +22,7 @@ use crate::{
     grid, labels, layers,
     painter::{self, Overlay},
     placement::{Placement, Pointer, Preview, opposite_corner},
+    ruler::{self, Ruler, Snap},
     toolbar::{DrawMode, Tool},
     viewport::Viewport,
     zoom_controls::zoom_controls,
@@ -48,6 +49,8 @@ pub struct CellView {
     pointer: Entity<Pointer>,
     move_anchor: Option<gds::Point>,
     draw_anchor: Option<gds::Point>,
+    ruler_anchor: Option<gds::Point>,
+    rulers: Vec<Ruler>,
     focus_handle: FocusHandle,
     history: Vec<HistoryEntry>,
     extents: Rect,
@@ -88,6 +91,8 @@ impl CellView {
             pointer: cx.new(|_| Pointer::default()),
             move_anchor: None,
             draw_anchor: None,
+            ruler_anchor: None,
+            rulers: vec![],
             focus_handle: cx.focus_handle(),
             history: vec![],
             extents,
@@ -126,12 +131,16 @@ impl CellView {
         self.set_pointer(None, cx);
         self.move_anchor = None;
         self.draw_anchor = None;
+        self.ruler_anchor = None;
+        self.rulers.clear();
+        self.history
+            .retain(|entry| matches!(entry, HistoryEntry::Edit { .. }));
         self.cancel_press();
         cx.notify();
     }
 
     fn record(&mut self, action: Action) {
-        self.history.push(HistoryEntry {
+        self.history.push(HistoryEntry::Edit {
             cell: self.current_cell.clone(),
             action,
         });
@@ -239,7 +248,11 @@ impl CellView {
     }
 
     pub fn is_placing(&self) -> bool {
-        self.draw_anchor.is_some() || self.move_anchor.is_some()
+        self.draw_anchor.is_some() || self.move_anchor.is_some() || self.ruler_anchor.is_some()
+    }
+
+    pub fn follows_pointer(&self) -> bool {
+        self.is_placing() || self.current_tool == Tool::Ruler
     }
 
     fn placement(&self, cx: &App) -> Option<Placement> {
@@ -304,6 +317,7 @@ impl CellView {
         self.hovered = None;
         self.move_anchor = None;
         self.draw_anchor = None;
+        self.ruler_anchor = None;
         println!("Selecting tool: {:?}", tool);
         cx.notify();
     }
@@ -500,6 +514,10 @@ impl CellView {
                 self.draw_click(cx, position, step, event.modifiers().shift);
                 return;
             }
+            Tool::Ruler => {
+                self.ruler_click(cx, event.position(), event.modifiers().shift);
+                return;
+            }
             Tool::Select => {}
         }
         let clicked = self.visible_boundary_at(cx, position);
@@ -597,22 +615,89 @@ impl CellView {
         }
     }
 
+    pub fn viewport(&self) -> Option<Viewport> {
+        self.viewport.get()
+    }
+
+    pub fn ruler_snap(&self, cx: &App, position: Point<Pixels>, straight: bool) -> Option<Snap> {
+        let viewport = self.viewport.get()?;
+        let edges: Vec<gds::Edge> = self
+            .get_cell(cx)
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                gds::Element::Boundary(boundary) if self.is_layer_visible(boundary.layer) => {
+                    Some(boundary.edges())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        Some(ruler::snap(
+            viewport.screen_to_cell(position),
+            self.ruler_anchor.filter(|_| straight),
+            &edges,
+            viewport.scale,
+            grid::snap_step(self.db_unit(cx)),
+        ))
+    }
+
+    pub fn ruler_to(&self, end: gds::Point) -> Option<Ruler> {
+        Ruler::new(self.ruler_anchor?, end)
+    }
+
+    fn ruler_click(&mut self, cx: &mut Context<Self>, position: Point<Pixels>, straight: bool) {
+        let Some(snap) = self.ruler_snap(cx, position, straight) else {
+            return;
+        };
+        if self.ruler_anchor.is_none() {
+            self.ruler_anchor = Some(snap.point);
+        } else if let Some(ruler) = self.ruler_to(snap.point) {
+            self.rulers.push(ruler);
+            self.ruler_anchor = None;
+            self.history.push(HistoryEntry::RulerAdded);
+        }
+        cx.notify();
+    }
+
     pub fn cancel_placement(&mut self, cx: &mut Context<Self>) {
         let moving = self.move_anchor.take().is_some();
         let drawing = self.draw_anchor.take().is_some();
-        if moving || drawing {
-            cx.notify();
+        let measuring = self.ruler_anchor.take().is_some();
+        if !moving && !drawing && !measuring {
+            if self.rulers.is_empty() {
+                return;
+            }
+            let rulers = std::mem::take(&mut self.rulers);
+            self.history.push(HistoryEntry::RulersCleared(rulers));
         }
+        cx.notify();
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.history.is_empty()
+        !self.history.is_empty() || self.ruler_anchor.is_some()
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some(HistoryEntry { cell, action }) = self.history.pop() else {
+        if self.ruler_anchor.take().is_some() {
+            cx.notify();
             return;
-        };
+        }
+        match self.history.pop() {
+            Some(HistoryEntry::Edit { cell, action }) => self.undo_edit(cx, cell, action),
+            Some(HistoryEntry::RulerAdded) => {
+                self.rulers.pop();
+                cx.notify();
+            }
+            Some(HistoryEntry::RulersCleared(rulers)) => {
+                self.rulers = rulers;
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    fn undo_edit(&mut self, cx: &mut Context<Self>, cell: String, action: Action) {
         self.set_current_cell(&cell, cx);
         self.selected.clear();
 
@@ -649,7 +734,7 @@ impl CellView {
     }
 
     pub fn update_hover(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
-        if self.current_tool == Tool::Draw || self.is_placing() {
+        if self.current_tool.places_points() || self.is_placing() {
             return;
         }
         let hovered = self.viewport.get().and_then(|viewport| {
@@ -689,14 +774,16 @@ impl Render for CellView {
             vec![]
         };
         let user_unit = library.user_unit;
-        let snap_step = grid::snap_step(library.db_unit);
+        let db_unit = library.db_unit;
+        let snap_step = grid::snap_step(db_unit);
+        let rulers = self.rulers.clone();
 
         div()
             .id("cell-view")
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
-            .when(self.tool() == Tool::Draw, |view| {
+            .when(self.tool().places_points(), |view| {
                 view.cursor(CursorStyle::Crosshair)
             })
             .on_mouse_down(
@@ -739,7 +826,7 @@ impl Render for CellView {
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
             .on_modifiers_changed(cx.listener(|this, _, _window, cx| {
-                if this.draw_anchor.is_some() {
+                if this.is_placing() {
                     this.pointer.update(cx, |_, cx| cx.notify());
                 }
             }))
@@ -773,6 +860,7 @@ impl Render for CellView {
                         painter::paint_cell(window, &vp, &elements, &overlay);
                         painter::paint_violations(window, &vp, &violations);
                         labels::paint(window, cx, bounds, &vp, &elements, &overlay);
+                        ruler::paint(window, cx, bounds, &vp, &rulers, db_unit);
                     },
                 )
                 .size_full(),

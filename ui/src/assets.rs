@@ -13,6 +13,7 @@ icon_assets!(
         VectorPolygon,
         SquaresUnite,
         Eraser,
+        Ruler,
         Trash,
         Save,
         Highlighter
@@ -51,6 +52,7 @@ mod tests {
             IconName::VectorPolygon,
             IconName::SquaresUnite,
             IconName::Eraser,
+            IconName::Ruler,
             IconName::Trash,
             IconName::Play,
             IconName::Undo2,

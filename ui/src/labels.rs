@@ -12,6 +12,13 @@ const SIZE_PX: f32 = 12.0;
 const MIN_DRAWN_SIZE_PX: f32 = 4.0;
 const SHADOW_OFFSET_PX: f32 = 1.0;
 
+pub struct Label {
+    pub position: Point<Pixels>,
+    pub anchor: (f32, f32),
+    pub text: String,
+    pub color: Hsla,
+}
+
 pub fn paint(
     window: &mut Window,
     cx: &mut App,
@@ -32,7 +39,13 @@ pub fn paint(
         } else {
             rgb(colors::SELECTION)
         };
-        paint_label(window, cx, bounds, vp, text, color.into());
+        let label = Label {
+            position: vp.cell_to_screen(text.position),
+            anchor: text.anchor(),
+            text: text.text.replace(['\r', '\n'], " "),
+            color: color.into(),
+        };
+        paint_label(window, cx, bounds, label);
     }
 }
 
@@ -48,16 +61,15 @@ fn visible_texts<'a>(
     })
 }
 
-fn paint_label(
-    window: &mut Window,
-    cx: &mut App,
-    bounds: Bounds<Pixels>,
-    vp: &Viewport,
-    text: &Text,
-    color: Hsla,
-) {
+pub fn paint_label(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, label: Label) {
+    let Label {
+        position,
+        anchor,
+        text,
+        color,
+    } = label;
     let height = px(SIZE_PX);
-    let content: SharedString = text.text.replace(['\r', '\n'], " ").into();
+    let content: SharedString = text.into();
     let font = window.text_style().font();
     let shape = |color: Hsla, window: &Window| {
         let run = TextRun {
@@ -75,11 +87,7 @@ fn paint_label(
 
     let label = shape(color, window);
     let area = Bounds {
-        origin: label_origin(
-            vp.cell_to_screen(text.position),
-            size(label.width(), height),
-            text.anchor(),
-        ),
+        origin: label_origin(position, size(label.width(), height), anchor),
         size: size(label.width(), height),
     };
     if !area.intersects(&bounds) {
