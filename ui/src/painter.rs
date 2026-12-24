@@ -21,6 +21,7 @@ const LAYER_DASH_PX: [f32; 2] = [6.0, 4.0];
 const MIN_CROSSED_SIZE_PX: f32 = 8.0;
 const ERASER_WIDTH_PX: f32 = 1.5;
 const ERASER_DASH_PX: [f32; 2] = [5.0, 4.0];
+const FOCUS_MARGIN_PX: f32 = 10.0;
 const VIOLATION_EDGE_WIDTH_PX: f32 = 2.0;
 const VIOLATION_SIDE_WIDTH_PX: f32 = 1.0;
 const VIOLATION_SIDE_DASH_PX: [f32; 2] = [4.0, 3.0];
@@ -406,6 +407,18 @@ pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRe
             window.paint_path(path, colors::violation_outline_color());
         }
     }
+}
+
+pub fn paint_focus(window: &mut Window, vp: &Viewport, violation: &EdgeRelation) {
+    let Some(area) = Rect::around(violation.region()) else {
+        return;
+    };
+    let frame = Bounds::from_corners(
+        vp.cell_to_screen(gds::Point::new(area.min.x, area.max.y)),
+        vp.cell_to_screen(gds::Point::new(area.max.x, area.min.y)),
+    )
+    .dilate(px(FOCUS_MARGIN_PX));
+    window.paint_quad(outline(frame, rgb(colors::ACCENT), BorderStyle::Solid));
 }
 
 pub fn segment(path: &mut impl Pen, from: Point<Pixels>, to: Point<Pixels>) {

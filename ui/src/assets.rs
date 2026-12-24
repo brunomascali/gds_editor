@@ -70,6 +70,8 @@ mod tests {
             IconName::FlipHorizontal2,
             IconName::FlipVertical2,
             IconName::Layers,
+            IconName::ChevronRight,
+            IconName::ChevronDown,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");

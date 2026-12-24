@@ -1,6 +1,8 @@
 use gds::{Point, Rect};
 use gpui_kit::{Bounds, Pixels, point, px};
 
+const LOOK_MARGIN: f32 = 4.;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     pub scale: f32,
@@ -54,6 +56,20 @@ impl Viewport {
         self.off_y = ay - cell_y * self.scale;
     }
 
+    pub fn look_at(&mut self, bounds: Bounds<Pixels>, area: &Rect, min_size: f32) {
+        let width = area.max.x as f32 - area.min.x as f32;
+        let height = area.max.y as f32 - area.min.y as f32;
+        let shown = (width.max(height) * LOOK_MARGIN).max(min_size).max(1.);
+        let side = bounds.size.width.min(bounds.size.height).as_f32();
+        let center = bounds.center();
+
+        self.scale = side / shown;
+        self.off_x =
+            center.x.as_f32() - (area.min.x as f32 + width / 2. - self.min_x as f32) * self.scale;
+        self.off_y =
+            center.y.as_f32() - (self.max_y as f32 - area.min.y as f32 - height / 2.) * self.scale;
+    }
+
     pub fn screen_to_cell(&self, p: gpui_kit::Point<Pixels>) -> Point {
         Point::new(
             self.min_x + ((p.x.as_f32() - self.off_x) / self.scale).round() as i32,
@@ -81,5 +97,23 @@ mod tests {
         assert_eq!(vp.zoom_percent().round(), 100.);
         vp.zoom_at(bounds.center(), 1.25);
         assert_eq!(vp.zoom_percent().round(), 125.);
+    }
+
+    #[test]
+    fn looking_at_an_area_centers_it_with_some_margin() {
+        let bounds = Bounds {
+            origin: point(px(100.), px(50.)),
+            size: size(px(800.), px(600.)),
+        };
+        let rect = |x0, y0, x1, y1| Rect {
+            min: Point::new(x0, y0),
+            max: Point::new(x1, y1),
+        };
+        let mut vp = Viewport::fit(bounds, &rect(-500, 0, 9500, 10000), 0.9).unwrap();
+        vp.look_at(bounds, &rect(4000, 3000, 4300, 3100), 100.);
+        assert_eq!(vp.screen_to_cell(bounds.center()), Point::new(4150, 3050));
+        assert_eq!(vp.scale, 0.5);
+        vp.look_at(bounds, &rect(4000, 3000, 4000, 3010), 1200.);
+        assert_eq!(vp.scale, 0.5);
     }
 }

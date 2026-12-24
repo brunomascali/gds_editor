@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use gds::{Library, Rect, Replacement, Turn};
+use gds::{EdgeRelation, Library, Rect, Replacement, Turn};
 use gpui_kit::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
     HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -29,6 +29,7 @@ use crate::{
     ruler::{self, Ruler, Snap},
     stretch::{EdgeDrag, Grip},
     toolbar::{DrawMode, Tool},
+    units::MICRONS_PER_METER,
     viewport::Viewport,
     zoom_controls::zoom_controls,
 };
@@ -37,6 +38,7 @@ pub const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
+const VIOLATION_CONTEXT_MICRONS: f64 = 1.;
 
 pub struct CellView {
     library: Entity<Library>,
@@ -70,6 +72,7 @@ pub struct CellView {
     hidden_rules: HashSet<String>,
     show_violations: bool,
     violations_lit: bool,
+    focused_violation: Option<(usize, EdgeRelation)>,
     blink: Option<Task<()>>,
 
     start_mouse: Option<Point<Pixels>>,
@@ -131,6 +134,7 @@ impl CellView {
             hidden_rules: HashSet::new(),
             show_violations: true,
             violations_lit: true,
+            focused_violation: None,
             blink: None,
             start_mouse: None,
             press_position: None,
@@ -166,6 +170,7 @@ impl CellView {
         self.selected.clear();
         self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
+        self.focused_violation = None;
         self.refresh = None;
         self.hovered = None;
         self.grip = None;
@@ -817,6 +822,33 @@ impl CellView {
         &self.drc
     }
 
+    pub fn focused_violation(&self) -> Option<(usize, usize)> {
+        let (rule, relation) = self.focused_violation.as_ref()?;
+        let violations = &self.drc.results().get(*rule)?.violations;
+        let index = violations.iter().position(|other| other == relation)?;
+        Some((*rule, index))
+    }
+
+    pub fn focus_violation(&mut self, rule: usize, index: usize, cx: &mut Context<Self>) {
+        let violation = self
+            .drc
+            .results()
+            .get(rule)
+            .and_then(|result| result.violations.get(index).copied());
+        let Some(violation) = violation else {
+            return;
+        };
+        self.focused_violation = Some((rule, violation));
+        let context = VIOLATION_CONTEXT_MICRONS / (self.db_unit(cx) * MICRONS_PER_METER);
+        if let Some(mut vp) = self.viewport.get()
+            && let Some(area) = Rect::around(violation.region())
+        {
+            vp.look_at(self.canvas_bounds.get(), &area, context as f32);
+            self.viewport.set(Some(vp));
+        }
+        cx.notify();
+    }
+
     pub fn violations_visible(&self) -> bool {
         self.show_violations
     }
@@ -1066,6 +1098,11 @@ impl CellView {
         let moving = self.move_anchor.take().is_some() || self.copy_anchor.take().is_some();
         let drawing = self.draw_anchor.take().is_some();
         let measuring = self.ruler_anchor.take().is_some();
+        if !moving && !drawing && !measuring && self.focused_violation().is_some() {
+            self.focused_violation = None;
+            cx.notify();
+            return;
+        }
         if !moving && !drawing && !measuring {
             if self.rulers.is_empty() {
                 return;
@@ -1212,11 +1249,16 @@ impl Render for CellView {
             user_unit: library.user_unit,
             show_labels: self.show_labels,
         };
-        let violations = if self.show_violations && self.violations_lit {
+        let mut violations = if self.show_violations && self.violations_lit {
             self.drc.visible_violations(&self.hidden_rules)
         } else {
             vec![]
         };
+        let focused = self
+            .focused_violation()
+            .and(self.focused_violation)
+            .map(|(_, violation)| violation);
+        violations.extend(focused.filter(|focused| !violations.contains(focused)));
         let db_unit = library.db_unit;
         let snap_step = grid::snap_step(db_unit);
         let rulers = self.rulers.clone();
@@ -1326,6 +1368,9 @@ impl Render for CellView {
                             .paint(window, bounds, &vp, &cell, &overlay, snap_step);
                         painter::paint_marks(window, &vp, &cell.elements, &overlay);
                         painter::paint_violations(window, &vp, &violations);
+                        if let Some(violation) = &focused {
+                            painter::paint_focus(window, &vp, violation);
+                        }
                         labels::paint(window, cx, bounds, &vp, &cell.elements, &overlay);
                         ruler::paint(window, cx, bounds, &vp, &rulers, db_unit);
                     },

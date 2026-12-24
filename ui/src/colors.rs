@@ -74,6 +74,8 @@ pub fn apply_theme(cx: &mut App) {
         theme.muted = color(ROW_HOVER);
         theme.accent = color(ROW_SELECTED);
         theme.accent_foreground = color(SELECTION);
+        theme.list_active = color(ROW_SELECTED);
+        theme.list_hover = color(ROW_HOVER);
         theme.secondary = color(ROW_HOVER);
         theme.secondary_hover = color(ROW_SELECTED);
         theme.secondary_active = color(ROW_SELECTED_HOVER);

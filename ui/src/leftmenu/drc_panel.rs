@@ -1,9 +1,16 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
+use gds::EdgeRelation;
 use gpui_kit::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window,
-    component::{ActiveTheme, Sizable, switch::Switch},
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window,
+    assets::IconName,
+    component::{
+        ActiveTheme, Icon, Sizable,
+        list::ListItem,
+        switch::Switch,
+        tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree},
+    },
     div, px, rgb,
 };
 
@@ -11,19 +18,45 @@ use crate::{
     cell_view::CellView,
     colors,
     drc::{DrcStatus, RuleResult},
+    units::{MICRONS_PER_METER, format_length},
     visibility_toggle::visibility_toggle,
 };
 
 const HIDDEN_OPACITY: f32 = 0.45;
+const ROW_HEIGHT_PX: f32 = 28.;
 
 pub struct DrcPanel {
     cell_view: Entity<CellView>,
+    tree: Entity<TreeState>,
+    results: Vec<RuleResult>,
+    open_rules: HashSet<SharedString>,
+    focused: Option<SharedString>,
 }
 
 impl DrcPanel {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self { cell_view }
+        let tree = cx.new(|cx| TreeState::new(cx));
+        cx.observe(&cell_view, |this, _, cx| {
+            this.update_tree(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&tree, |this, _, cx| this.follow_selection(cx))
+            .detach();
+        cx.subscribe(&tree, |this, _, event, _| {
+            match event {
+                TreeEvent::Expanded(id) => this.open_rules.insert(id.clone()),
+                TreeEvent::Collapsed(id) => this.open_rules.remove(id),
+            };
+        })
+        .detach();
+        Self {
+            cell_view,
+            tree,
+            results: vec![],
+            open_rules: HashSet::new(),
+            focused: None,
+        }
     }
 
     fn switch_row(
@@ -55,56 +88,197 @@ impl DrcPanel {
             )
     }
 
-    fn rule_row(
-        &self,
-        index: usize,
-        result: &RuleResult,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let visible = self.cell_view.read(cx).is_rule_visible(&result.name);
-        let opacity = if visible && self.cell_view.read(cx).violations_visible() {
-            1.
-        } else {
-            HIDDEN_OPACITY
-        };
-        let count = result.violations.len();
-        let cell_view = self.cell_view.clone();
-        let name = result.name.clone();
+    fn update_tree(&mut self, cx: &mut Context<Self>) {
+        let cell_view = self.cell_view.read(cx);
+        let results = cell_view.drc_status().results();
+        let focused = cell_view
+            .focused_violation()
+            .map(|(rule, index)| violation_id(rule, index));
 
-        div()
-            .w_full()
-            .h(px(28.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .opacity(opacity)
-                    .text_color(rgb(colors::SELECTION))
-                    .child(result.name.clone()),
-            )
-            .child(
-                div()
-                    .opacity(opacity)
-                    .text_color(rgb(colors::DRC_FAILED))
-                    .child(count.to_string()),
-            )
-            .child(
-                visibility_toggle(format!("toggle_rule_visibility_{index}"), visible, cx)
-                    .tooltip(if visible {
-                        "Hide violations"
-                    } else {
-                        "Show violations"
-                    })
+        let changed = (self.results != results).then(|| results.to_vec());
+        let items = changed
+            .is_some()
+            .then(|| tree_items(results, &self.open_rules));
+        if let Some(results) = changed {
+            self.results = results;
+        } else if focused == self.focused {
+            return;
+        }
+        self.focused = focused.clone();
+        self.tree.update(cx, |tree, cx| {
+            if let Some(items) = items {
+                tree.set_items(items, cx);
+            }
+            let index = focused.and_then(|id| tree.index_of(&id));
+            tree.set_selected_index(index, cx);
+        });
+    }
+
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
+        let selected = self.tree.read(cx).selected_item();
+        let Some(id) = selected.map(|item| item.id.clone()) else {
+            return;
+        };
+        if let Row::Violation(rule, index) = Row::parse(&id)
+            && self.focused.as_ref() != Some(&id)
+        {
+            self.focused = Some(id);
+            self.cell_view
+                .update(cx, |view, cx| view.focus_violation(rule, index, cx));
+        }
+    }
+}
+
+enum Row {
+    Rule(usize),
+    Violation(usize, usize),
+}
+
+impl Row {
+    fn parse(id: &str) -> Self {
+        let number = |text: &str| text.parse().unwrap_or(usize::MAX);
+        match id.split_once('/') {
+            Some((rule, index)) => Self::Violation(number(rule), number(index)),
+            None => Self::Rule(number(id)),
+        }
+    }
+}
+
+fn violation_id(rule: usize, index: usize) -> SharedString {
+    format!("{rule}/{index}").into()
+}
+
+fn tree_items(results: &[RuleResult], open: &HashSet<SharedString>) -> Vec<TreeItem> {
+    results
+        .iter()
+        .enumerate()
+        .filter(|(_, result)| !result.violations.is_empty())
+        .map(|(rule, result)| {
+            let id = SharedString::from(rule.to_string());
+            let expanded = open.contains(&id);
+            let violations = (0..result.violations.len()).map(|index| {
+                let label = format!("{} violation {}", result.name, index + 1);
+                TreeItem::new(violation_id(rule, index), label)
+            });
+            TreeItem::new(id, result.name.clone())
+                .children(violations)
+                .expanded(expanded)
+        })
+        .collect()
+}
+
+fn tree_row(
+    index: usize,
+    entry: &TreeEntry,
+    cell_view: &Entity<CellView>,
+    cx: &App,
+) -> Option<ListItem> {
+    let row = ListItem::new(index)
+        .h(px(ROW_HEIGHT_PX))
+        .px_2()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(13.));
+    let view = cell_view.read(cx);
+    let results = view.drc_status().results();
+    match Row::parse(&entry.item().id) {
+        Row::Rule(rule) => {
+            let result = results.get(rule)?;
+            Some(row.child(rule_row(rule, result, entry.is_expanded(), cell_view, cx)))
+        }
+        Row::Violation(rule, index) => {
+            let violation = results.get(rule)?.violations.get(index)?;
+            let cell_view = cell_view.clone();
+            Some(
+                row.child(violation_row(violation, view.db_unit(cx), cx))
                     .on_click(move |_, _, cx| {
-                        cell_view.update(cx, |view, cx| view.toggle_rule(&name, cx))
+                        cell_view.update(cx, |view, cx| view.focus_violation(rule, index, cx))
                     }),
             )
+        }
     }
+}
+
+fn rule_row(
+    rule: usize,
+    result: &RuleResult,
+    expanded: bool,
+    cell_view: &Entity<CellView>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let visible = cell_view.read(cx).is_rule_visible(&result.name);
+    let opacity = if visible && cell_view.read(cx).violations_visible() {
+        1.
+    } else {
+        HIDDEN_OPACITY
+    };
+    let cell_view = cell_view.clone();
+    let name = result.name.clone();
+    let chevron = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Icon::new(chevron)
+                .xsmall()
+                .flex_shrink_0()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .opacity(opacity)
+                .child(result.name.clone()),
+        )
+        .child(
+            div()
+                .opacity(opacity)
+                .text_color(rgb(colors::DRC_FAILED))
+                .child(result.violations.len().to_string()),
+        )
+        .child(
+            visibility_toggle(format!("toggle_rule_visibility_{rule}"), visible, cx)
+                .tooltip(if visible {
+                    "Hide violations"
+                } else {
+                    "Show violations"
+                })
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cell_view.update(cx, |view, cx| view.toggle_rule(&name, cx))
+                }),
+        )
+}
+
+fn violation_row(violation: &EdgeRelation, db_unit: f64, cx: &App) -> impl IntoElement + use<> {
+    let at = violation.first.start;
+    let microns = |length: i32| f64::from(length) * db_unit * MICRONS_PER_METER;
+
+    div()
+        .w_full()
+        .pl(px(20.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(format_length(violation.distance.into(), db_unit))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("{:.2}, {:.2}", microns(at.x), microns(at.y))),
+        )
 }
 
 impl Render for DrcPanel {
@@ -122,44 +296,44 @@ impl Render for DrcPanel {
             DrcStatus::Finished { .. } if status.has_skipped() => cx.theme().muted_foreground,
             DrcStatus::Finished { .. } => rgb(colors::DRC_PASSED).into(),
         };
+        let rows = self.cell_view.clone();
 
         div()
             .id("drc-panel")
             .size_full()
-            .overflow_y_scroll()
-            .px_4()
-            .pb_2()
             .flex()
             .flex_col()
             .text_size(px(13.))
-            .child(self.switch_row(
-                "live-drc",
-                "Check while editing",
-                cell_view.is_live_drc(),
-                |view, live, cx| view.set_live_drc(live, cx),
-            ))
-            .child(self.switch_row(
-                "show-violations",
-                "Show violations (V)",
-                cell_view.violations_visible(),
-                |view, _, cx| view.toggle_violations(cx),
-            ))
             .child(
                 div()
-                    .w_full()
                     .flex_shrink_0()
-                    .pb_2()
-                    .text_color(color)
-                    .child(status_label(status)),
+                    .px_4()
+                    .child(self.switch_row(
+                        "live-drc",
+                        "Check while editing",
+                        cell_view.is_live_drc(),
+                        |view, live, cx| view.set_live_drc(live, cx),
+                    ))
+                    .child(self.switch_row(
+                        "show-violations",
+                        "Show violations (V)",
+                        cell_view.violations_visible(),
+                        |view, _, cx| view.toggle_violations(cx),
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .pb_2()
+                            .text_color(color)
+                            .child(status_label(status)),
+                    ),
             )
-            .children(
-                status
-                    .results()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, result)| !result.violations.is_empty())
-                    .map(|(index, result)| self.rule_row(index, result, cx)),
-            )
+            .child(div().flex_1().min_h_0().px_2().pb_2().child(tree(
+                &self.tree,
+                move |index, entry, _, _, cx| {
+                    tree_row(index, entry, &rows, cx).unwrap_or_else(|| ListItem::new(index))
+                },
+            )))
     }
 }
 
