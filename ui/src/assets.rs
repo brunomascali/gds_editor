@@ -16,7 +16,8 @@ icon_assets!(
         Ruler,
         Trash,
         Save,
-        Highlighter
+        Highlighter,
+        Copy
     ]
 );
 
@@ -60,6 +61,7 @@ mod tests {
             IconName::Eye,
             IconName::EyeOff,
             IconName::Highlighter,
+            IconName::Copy,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");

@@ -19,6 +19,7 @@ mod placement;
 mod raster;
 mod rightmenu;
 mod ruler;
+mod selection_bar;
 mod stretch;
 mod toolbar;
 mod units;
@@ -44,6 +45,7 @@ use crate::menubar::MenuBar;
 use crate::placement::PlacementPreview;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
+use crate::selection_bar::SelectionBar;
 use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
 
 const DEFAULT_PATH: &str = "testdata/stdcells.gds";
@@ -53,6 +55,7 @@ struct Root {
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
     placement_preview: Entity<PlacementPreview>,
+    selection_bar: Entity<SelectionBar>,
     left_menu: Entity<LeftMenu>,
     right_menu: Entity<RightMenu>,
     bottom_bar: Entity<BottomBar>,
@@ -106,7 +109,8 @@ impl Render for Root {
                                     .relative()
                                     .overflow_hidden()
                                     .child(self.cell_view.clone().cached(filled.clone()))
-                                    .child(self.placement_preview.clone()),
+                                    .child(self.placement_preview.clone())
+                                    .child(self.selection_bar.clone()),
                             ),
                         )
                         .child(
@@ -154,6 +158,7 @@ fn main() {
 
                     let placement_preview =
                         cx.new(|cx| PlacementPreview::new(cell_view.clone(), cx));
+                    let selection_bar = cx.new(|cx| SelectionBar::new(cell_view.clone(), cx));
                     let toolbar = cx.new(|cx| Toolbar::new(cell_view.clone(), cx));
 
                     let bottom_bar = cx.new(|cx| BottomBar::new(cell_view.clone(), cx));
@@ -173,6 +178,7 @@ fn main() {
                         toolbar,
                         cell_view,
                         placement_preview,
+                        selection_bar,
                         left_menu,
                         right_menu,
                         bottom_bar,

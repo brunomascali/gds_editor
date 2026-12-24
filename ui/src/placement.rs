@@ -76,7 +76,7 @@ pub fn opposite_corner(anchor: Point, mouse: Point, snap_step: i64, square: bool
 }
 
 impl Placement {
-    fn shapes(self, mouse: Point, snap_step: i64, square: bool) -> Vec<Boundary> {
+    pub fn shapes(self, mouse: Point, snap_step: i64, square: bool) -> Vec<Boundary> {
         match self {
             Self::Draw { layer, anchor, .. } => Boundary::rectangle(
                 layer,

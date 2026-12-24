@@ -1,4 +1,6 @@
-use crate::{BooleanOperation, Boundary, Cell, Element, combine};
+use std::collections::BTreeMap;
+
+use crate::{BooleanOperation, Boundary, Cell, Element, Rect, combine};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Replacement {
@@ -37,6 +39,66 @@ impl Cell {
         Some(self.replace(indices, merged))
     }
 
+    pub fn can_merge(&self, indices: impl IntoIterator<Item = usize>) -> bool {
+        joined_pairs(&self.shapes(indices)).next().is_some()
+    }
+
+    pub fn merge_boundaries(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> Option<Replacement> {
+        let shapes = self.shapes(indices);
+        let mut group: Vec<usize> = (0..shapes.len()).collect();
+        for (a, b) in joined_pairs(&shapes) {
+            let (kept, absorbed) = (group[a].min(group[b]), group[a].max(group[b]));
+            if kept != absorbed {
+                for member in &mut group {
+                    if *member == absorbed {
+                        *member = kept;
+                    }
+                }
+            }
+        }
+
+        let mut groups: BTreeMap<usize, Vec<&Shape>> = BTreeMap::new();
+        for (shape, group) in shapes.iter().zip(group) {
+            groups.entry(group).or_default().push(shape);
+        }
+        groups.retain(|_, members| members.len() > 1);
+        if groups.is_empty() {
+            return None;
+        }
+
+        let (indices, merged): (Vec<Vec<usize>>, Vec<Vec<Boundary>>) = groups
+            .into_values()
+            .filter_map(|members| {
+                let first = members.iter().min_by_key(|shape| shape.index)?.boundary;
+                let all = members.iter().map(|shape| shape.boundary);
+                Some((
+                    members.iter().map(|shape| shape.index).collect(),
+                    combined(all, first, BooleanOperation::Or, first),
+                ))
+            })
+            .unzip();
+        Some(self.replace(indices.concat(), merged.concat()))
+    }
+
+    fn shapes(&self, indices: impl IntoIterator<Item = usize>) -> Vec<Shape<'_>> {
+        let mut shapes: Vec<Shape> = indices
+            .into_iter()
+            .filter_map(|index| match self.elements.get(index)? {
+                Element::Boundary(boundary) => Some(Shape {
+                    index,
+                    boundary,
+                    bounds: Rect::around(boundary.coordinates.iter().copied())?,
+                }),
+                _ => None,
+            })
+            .collect();
+        shapes.sort_unstable_by_key(|shape| (shape.boundary.layer, shape.bounds.min.x));
+        shapes
+    }
+
     pub fn erase_boundary(&mut self, area: &Boundary) -> Option<Replacement> {
         let (indices, remains): (Vec<usize>, Vec<Vec<Boundary>>) = self
             .boundaries_on(area.layer)
@@ -69,6 +131,29 @@ impl Cell {
             added,
         }
     }
+}
+
+struct Shape<'a> {
+    index: usize,
+    boundary: &'a Boundary,
+    bounds: Rect,
+}
+
+fn joined_pairs(shapes: &[Shape]) -> impl Iterator<Item = (usize, usize)> {
+    shapes.iter().enumerate().flat_map(move |(i, a)| {
+        shapes[i + 1..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, b)| {
+                a.boundary.layer == b.boundary.layer && b.bounds.min.x <= a.bounds.max.x
+            })
+            .filter(|(_, b)| {
+                a.bounds.min.y <= b.bounds.max.y
+                    && b.bounds.min.y <= a.bounds.max.y
+                    && is_joined(a.boundary, b.boundary)
+            })
+            .map(move |(offset, _)| (i, i + 1 + offset))
+    })
 }
 
 fn is_joined(first: &Boundary, second: &Boundary) -> bool {
@@ -170,6 +255,42 @@ mod tests {
         let before = cell([rect(LAYER, 0, 0, 10, 10)]);
         let mut after = before.clone();
         assert_eq!(after.merge_boundary(rect(LAYER, 2, 2, 8, 8)), None);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn merging_a_selection_joins_what_touches_on_each_layer() {
+        let before = cell([
+            rect(LAYER, 20, 0, 30, 10),
+            rect(12, 0, 0, 10, 10),
+            rect(LAYER, 0, 0, 10, 10),
+            rect(12, 10, 0, 20, 10),
+            rect(LAYER, 10, 0, 20, 10),
+            rect(LAYER, 100, 0, 110, 10),
+            rect(LAYER, 30, 0, 40, 10),
+        ]);
+        let mut after = before.clone();
+        let selection = 0..6;
+        assert!(before.can_merge(selection.clone()));
+        let replacement = after.merge_boundaries(selection).unwrap();
+        assert_eq!(replacement.added, 2);
+        assert_eq!(areas(&after, LAYER), [100, 100, 300]);
+        assert_eq!(areas(&after, 12), [200]);
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn merging_a_selection_that_does_not_touch_changes_nothing() {
+        let before = cell([
+            rect(LAYER, 0, 0, 10, 10),
+            rect(LAYER, 11, 0, 20, 10),
+            rect(LAYER, 0, 11, 10, 20),
+            rect(12, 0, 0, 10, 10),
+        ]);
+        let mut after = before.clone();
+        assert!(!before.can_merge(0..4));
+        assert!(!before.can_merge([0]));
+        assert_eq!(after.merge_boundaries(0..4), None);
         assert_eq!(after, before);
     }
 

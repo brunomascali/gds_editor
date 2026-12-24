@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use gds::{Library, Rect};
+use gds::{Library, Rect, Replacement};
 use gpui_kit::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
     HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -57,6 +57,7 @@ pub struct CellView {
     highlighted_layers: HashSet<i16>,
     pointer: Entity<Pointer>,
     move_anchor: Option<gds::Point>,
+    copy_anchor: Option<gds::Point>,
     draw_anchor: Option<gds::Point>,
     ruler_anchor: Option<gds::Point>,
     rulers: Vec<Ruler>,
@@ -116,6 +117,7 @@ impl CellView {
             highlighted_layers: HashSet::new(),
             pointer: cx.new(|_| Pointer::default()),
             move_anchor: None,
+            copy_anchor: None,
             draw_anchor: None,
             ruler_anchor: None,
             rulers: vec![],
@@ -169,6 +171,7 @@ impl CellView {
         self.area_drag = None;
         self.set_pointer(None, cx);
         self.move_anchor = None;
+        self.copy_anchor = None;
         self.draw_anchor = None;
         self.ruler_anchor = None;
         self.rulers.clear();
@@ -271,6 +274,7 @@ impl CellView {
             self.hovered = None;
             self.grip = None;
             self.move_anchor = None;
+            self.copy_anchor = None;
         } else {
             self.hidden_layers = HashSet::from(layers::HIDDEN_BY_DEFAULT);
         }
@@ -297,6 +301,7 @@ impl CellView {
         self.grip = None;
         if self.selected.is_empty() {
             self.move_anchor = None;
+            self.copy_anchor = None;
         }
     }
 
@@ -321,6 +326,7 @@ impl CellView {
     pub fn is_placing(&self) -> bool {
         self.draw_anchor.is_some()
             || self.move_anchor.is_some()
+            || self.copy_anchor.is_some()
             || self.ruler_anchor.is_some()
             || self.stretching().is_some()
             || self.area_drag.is_some()
@@ -346,17 +352,11 @@ impl CellView {
                 position: drag.position(grid::snap_step(self.db_unit(cx)))?,
             });
         }
-        if let Some(anchor) = self.move_anchor {
-            let elements = &self.get_cell(cx).elements;
-            let boundaries = self
-                .selected
-                .iter()
-                .filter_map(|&i| match elements.get(i)? {
-                    gds::Element::Boundary(boundary) => Some(boundary.clone()),
-                    _ => None,
-                })
-                .collect();
-            return Some(Placement::Move { boundaries, anchor });
+        if let Some(anchor) = self.move_anchor.or(self.copy_anchor) {
+            return Some(Placement::Move {
+                boundaries: self.selected_boundaries(cx),
+                anchor,
+            });
         }
         let (anchor, layer) = self.draw_anchor.zip(self.active_layer)?;
         Some(Placement::Draw {
@@ -394,6 +394,23 @@ impl CellView {
         }
     }
 
+    fn selected_boundaries(&self, cx: &App) -> Vec<gds::Boundary> {
+        let elements = &self.get_cell(cx).elements;
+        let mut indices: Vec<usize> = self.selected.iter().copied().collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .filter_map(|i| match elements.get(i)? {
+                gds::Element::Boundary(boundary) => Some(boundary.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn selected(&self) -> &HashSet<usize> {
+        &self.selected
+    }
+
     pub fn selected_count(&self) -> usize {
         self.selected.len()
     }
@@ -417,6 +434,7 @@ impl CellView {
         self.edge_drag = None;
         self.area_drag = None;
         self.move_anchor = None;
+        self.copy_anchor = None;
         self.draw_anchor = None;
         self.ruler_anchor = None;
         println!("Selecting tool: {:?}", tool);
@@ -436,6 +454,7 @@ impl CellView {
         if self.is_locked() {
             return;
         }
+        self.copy_anchor = None;
         let mut indices: Vec<usize> = self.selected.drain().collect();
         indices.sort_unstable_by(|a, b| b.cmp(a));
 
@@ -458,6 +477,82 @@ impl CellView {
         if let Some(action) = action {
             self.record(action);
         }
+    }
+
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
+        let points = self
+            .selected_boundaries(cx)
+            .into_iter()
+            .flat_map(|boundary| boundary.coordinates);
+        self.copy_anchor = Rect::around(points).map(|Rect { min, max }| {
+            let middle = |a: i32, b: i32| ((i64::from(a) + i64::from(b)) / 2) as i32;
+            gds::Point::new(middle(min.x, max.x), middle(min.y, max.y))
+        });
+        self.move_anchor = None;
+        self.draw_anchor = None;
+        self.hovered = None;
+        self.grip = None;
+        cx.notify();
+    }
+
+    fn place_copy(
+        &mut self,
+        cx: &mut Context<Self>,
+        anchor: gds::Point,
+        position: gds::Point,
+        step: i64,
+    ) {
+        self.copy_anchor = None;
+        cx.notify();
+        let boundaries = self.selected_boundaries(cx);
+        let copies = Placement::Move {
+            boundaries: boundaries.clone(),
+            anchor,
+        }
+        .shapes(position, step, false);
+        if copies == boundaries {
+            return;
+        }
+        self.selected.clear();
+        self.replace_shapes(cx, |cell| Some(cell.replace(vec![], copies)));
+    }
+
+    pub fn merge_selection(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
+        let selected = self.selected.clone();
+        self.replace_shapes(cx, |cell| cell.merge_boundaries(selected));
+    }
+
+    fn replace_shapes(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut gds::Cell) -> Option<Replacement>,
+    ) {
+        let edited = self.library.update(cx, |library, cx| {
+            let cell = library.cell_mut(&self.current_cell)?;
+            let replacement = edit(cell)?;
+            cx.notify();
+            Some((replacement, cell.elements.len()))
+        });
+        let Some((replacement, count)) = edited else {
+            return;
+        };
+        let mut removed = replacement.indices.clone();
+        removed.sort_unstable();
+        self.hovered = None;
+        self.selected = self
+            .selected
+            .iter()
+            .filter_map(|i| Some(i - removed.binary_search(i).err()?))
+            .chain(count - replacement.added..count)
+            .collect();
+        self.record(Action::Replace(replacement));
+        cx.notify();
     }
 
     pub fn move_around(&mut self, cx: &mut Context<Self>, event: &MouseMoveEvent) {
@@ -488,7 +583,7 @@ impl CellView {
     }
 
     fn grip_at(&self, cx: &App, position: Point<Pixels>) -> Option<Grip> {
-        if self.current_tool != Tool::Select || self.is_locked() {
+        if self.current_tool != Tool::Select || self.is_locked() || self.copy_anchor.is_some() {
             return None;
         }
         let viewport = self.viewport.get()?;
@@ -598,22 +693,7 @@ impl CellView {
             return;
         };
         let Grip { index, side } = drag.grip;
-        let edited = self.library.update(cx, |library, cx| {
-            let cell = library.cell_mut(&self.current_cell)?;
-            let replacement = cell.stretch(index, &side, position, step as i32)?;
-            cx.notify();
-            Some((replacement, cell.elements.len()))
-        });
-        if let Some((replacement, count)) = edited {
-            self.selected = self
-                .selected
-                .iter()
-                .filter(|&&i| i != index)
-                .map(|&i| if i > index { i - 1 } else { i })
-                .chain(count - replacement.added..count)
-                .collect();
-            self.record(Action::Replace(replacement));
-        }
+        self.replace_shapes(cx, |cell| cell.stretch(index, &side, position, step as i32));
     }
 
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
@@ -636,6 +716,7 @@ impl CellView {
         self.cancel_edge_drag();
         self.edge_drag = None;
         self.move_anchor = None;
+        self.copy_anchor = None;
         self.draw_anchor = None;
         self.grip = None;
     }
@@ -784,6 +865,10 @@ impl CellView {
         };
         let position = viewport.screen_to_cell(event.position());
         let step = grid::snap_step(self.db_unit(cx));
+        if let Some(anchor) = self.copy_anchor {
+            self.place_copy(cx, anchor, position, step);
+            return;
+        }
         match self.current_tool {
             Tool::Move | Tool::Draw if self.is_locked() => return,
             Tool::Move => {
@@ -940,7 +1025,7 @@ impl CellView {
             cx.notify();
             return;
         }
-        let moving = self.move_anchor.take().is_some();
+        let moving = self.move_anchor.take().is_some() || self.copy_anchor.take().is_some();
         let drawing = self.draw_anchor.take().is_some();
         let measuring = self.ruler_anchor.take().is_some();
         if !moving && !drawing && !measuring {
@@ -955,6 +1040,7 @@ impl CellView {
 
     pub fn can_undo(&self) -> bool {
         self.ruler_anchor.is_some()
+            || self.copy_anchor.is_some()
             || self
                 .history
                 .last()
@@ -968,6 +1054,7 @@ impl CellView {
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         if self.cancel_edge_drag().is_some()
             || self.cancel_area_drag()
+            || self.copy_anchor.take().is_some()
             || self.ruler_anchor.take().is_some()
         {
             cx.notify();
@@ -1144,7 +1231,11 @@ impl Render for CellView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
                 if event.dragging() && this.edge_drag.is_some() {
                     this.drag_edge(cx, event.position);
-                } else if event.dragging() && this.tool() == Tool::Select && !this.panning {
+                } else if event.dragging()
+                    && this.tool() == Tool::Select
+                    && this.copy_anchor.is_none()
+                    && !this.panning
+                {
                     this.drag_area(cx, event.position);
                 } else if event.dragging() || event.pressed_button == Some(MouseButton::Middle) {
                     this.move_around(cx, event);
