@@ -1,2 +1,3 @@
 /target
 *.gds
+!/ui/testdata/*.gds
