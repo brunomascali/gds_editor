@@ -1,37 +1,86 @@
 # gds_editor
 
-A GDSII layout viewer written in Rust, with a GDSII parser and an [egui](https://github.com/emilk/egui) UI.
+A GDSII layout editor with design rule checking, written in Rust with [gpui](https://crates.io/crates/gpui-kit).
 
-![Screenshot](docs/screenshot.jpg)
+![The editor showing an AND gate with two polygons selected](docs/screenshot.png)
 
 ## Usage
 
-```sh
-cargo run --release -p gds_viewer -- [FILE.gds] [--lyp LAYERS.lyp]
-```
+Run it from the `ui` folder, with the file to open:
 
 ```sh
-cargo run --release -p gds_viewer -- gds_viewer/testdata/AND2_X1.gds --lyp gds_viewer/testdata/FreePDK45.lyp
+cd ui
+cargo run --release -- testdata/AND2_X1.gds
 ```
 
-- `--lyp` loads layer names and colors from a KLayout layer properties file. It's also under **File → Load layer colors**, and the file is remembered between runs.
-- Open several files at once in tabs; recent files are listed on the start screen and under **File → Open Recent**.
-- Pick the top cell to display in the left panel, and show or hide each layer, polygon or label there.
+Use the release build: the debug one is much slower on big layouts. On Linux it needs `libxcb` and `libxkbcommon` (with its X11 part).
+
+The GPU is used when there is one, including on WSL.
+
+## Features
+
+- **Edit:** move, draw, merge and erase polygons, or drag an edge to resize. Everything snaps to a 2.5 nm grid.
+- **Change a selection:** copy, rotate, mirror, merge, delete or change its layer from the bar that shows up.
+- **Measure:** the ruler snaps to polygon edges.
+- **Design rules:** run every check, or see violations live while you edit. Click a violation to zoom to it, and hover a rule to read what it means.
+- **Cells inside cells:** references, arrays and paths are shown and checked. Only the polygons of the open cell can be edited.
+- **Layers:** show, hide or highlight each one. Names and colors follow FreePDK45.
+
+## Shortcuts
 
 | Action | Input |
 | --- | --- |
-| Pan / zoom | drag / scroll |
+| Open / save / save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| Undo | `Ctrl+Z` |
+| Select / add to selection | click / `Shift`+click |
+| Select an area | drag with the Select tool |
+| Delete selection | `Del` |
+| Cancel, then unselect | `Esc` |
+| Pan / zoom | middle button drag / scroll |
 | Fit to window | `F` |
-| Select (smallest polygon under the cursor) / add to selection | click / `Shift`+click |
-| Deselect | `Esc` |
-| Open / new tab / close tab / close all tabs | `Ctrl+O` / `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+W` |
-| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Show or hide violations | `V` |
+| Draw a square / measure in a straight line | hold `Shift` |
+| Previous / next violation in the DRC list | `↑` / `↓` |
 
-## Layout
+## Design rules
 
-- `gds/`: the GDSII parser crate.
-- `gds_viewer/`: the viewer app.
+The rules are in [`gds/rules/freepdk45.toml`](gds/rules/freepdk45.toml) and are used for every layout, so files made for another process will show violations that don't apply to them.
+
+```toml
+[layers]
+active = 1
+poly = 9
+
+[derived]
+gate = { and = ["poly", "active"] }
+
+[[rules]]
+name = "POLY.1"
+description = "Minimum width of poly: 50 nm"
+type = "width"
+layer = "poly"
+min = "50nm"
+```
+
+A derived layer combines two others with `and`, `or`, `not` or `xor`. The rule types are:
+
+| Type | Checks | Layers |
+| --- | --- | --- |
+| `width` | the width of a shape | `layer` |
+| `space` | the gap between shapes, optionally only those `wider_than` and `longer_than` a length | `layer`, or `layers` for two |
+| `extension` | how far a layer goes past another | `layer`, `past` |
+| `enclosure` | the margin of a layer around another, on all sides or with `sides = "opposite"` | `layer`, `around` |
+| `overlap` | how far two layers overlap | `layers` |
+
+Set the limit with `min` or `max` (`space` only takes `min`), in `nm` or `um`.
+
+## Project
+
+- `gds/`: reads and writes GDSII, edits polygons and checks the rules.
+- `ui/`: the editor.
+
+Run the tests with `cargo test`.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The sample layouts in `gds_viewer/testdata` come from the Nangate Open Cell Library and are under [their own license](gds_viewer/testdata/LICENSE). `gds_viewer/testdata/FreePDK45.lyp` comes from [OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts) and is under the [Apache License 2.0](gds_viewer/testdata/FreePDK45.lyp.LICENSE).
+MIT, see [LICENSE](LICENSE). `ui/testdata/AND2_X1.gds` comes from the Nangate Open Cell Library and is under [its own license](ui/testdata/LICENSE.txt).
