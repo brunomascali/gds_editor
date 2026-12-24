@@ -32,6 +32,12 @@ pub struct Overlay {
     pub show_labels: bool,
 }
 
+impl Overlay {
+    fn is_being_moved(&self, index: usize) -> bool {
+        self.moving && self.selected.contains(&index)
+    }
+}
+
 struct LayerPaths {
     fill: PathBuilder,
     outline: PathBuilder,
@@ -188,16 +194,14 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
             continue;
         };
         let layer = boundary.layer;
-        if overlay.hidden_layers.contains(&layer) {
+        if overlay.hidden_layers.contains(&layer) || overlay.is_being_moved(i) {
             continue;
         }
         let points = to_screen(vp, boundary);
         add_shape(&mut paths, layer, &points, &overlay.highlighted_layers);
 
         if overlay.selected.contains(&i) {
-            if !overlay.moving {
-                trace(&mut selection, points);
-            }
+            trace(&mut selection, points);
         } else if hovered == Some(i) {
             trace(&mut hover, points);
         }
@@ -294,6 +298,18 @@ mod tests {
         points.reverse();
         assert!(is_reversed(&points));
         assert!(is_reversed(&points[..4]));
+    }
+
+    #[test]
+    fn only_selected_elements_are_moved() {
+        let mut overlay = Overlay {
+            selected: HashSet::from([1]),
+            ..Default::default()
+        };
+        assert!(!overlay.is_being_moved(1));
+        overlay.moving = true;
+        assert!(overlay.is_being_moved(1));
+        assert!(!overlay.is_being_moved(0));
     }
 
     #[test]
