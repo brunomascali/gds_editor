@@ -1,4 +1,4 @@
-use gds::{Element, Point};
+use gds::{Element, Point, Replacement};
 
 pub struct HistoryEntry {
     pub cell: String,
@@ -6,9 +6,7 @@ pub struct HistoryEntry {
 }
 
 pub enum Action {
-    AddElement {
-        index: usize,
-    },
+    Draw(Replacement),
     DeleteElement {
         index: usize,
         element: Element,

@@ -7,7 +7,16 @@ use gpui_kit::{
 
 icon_assets!(
     ToolbarIcons,
-    [MousePointer2, Move, VectorPolygon, Trash, Save, Highlighter]
+    [
+        MousePointer2,
+        Move,
+        VectorPolygon,
+        SquaresUnite,
+        Eraser,
+        Trash,
+        Save,
+        Highlighter
+    ]
 );
 
 pub struct AppAssets;
@@ -40,6 +49,8 @@ mod tests {
             IconName::MousePointer2,
             IconName::Move,
             IconName::VectorPolygon,
+            IconName::SquaresUnite,
+            IconName::Eraser,
             IconName::Trash,
             IconName::Play,
             IconName::Undo2,

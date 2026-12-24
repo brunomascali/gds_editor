@@ -3,7 +3,7 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 use gds::{Boundary, Point};
 use gpui_kit::{Context, Entity, IntoElement, Render, Styled, Window, canvas};
 
-use crate::{cell_view::CellView, grid, painter, viewport::Viewport};
+use crate::{cell_view::CellView, grid, painter, toolbar::DrawMode, viewport::Viewport};
 
 #[derive(Debug, Default)]
 pub struct Pointer {
@@ -12,6 +12,7 @@ pub struct Pointer {
 
 pub enum Placement {
     Draw {
+        mode: DrawMode,
         layer: i16,
         anchor: Point,
     },
@@ -21,14 +22,27 @@ pub enum Placement {
     },
 }
 
+pub fn opposite_corner(anchor: Point, mouse: Point, snap_step: i64, square: bool) -> Point {
+    let corner = grid::snap(mouse, snap_step);
+    if !square {
+        return corner;
+    }
+    let offset = corner - anchor;
+    let side = offset.x.abs().max(offset.y.abs());
+    let along = |distance: i32| if distance < 0 { -side } else { side };
+    anchor + Point::new(along(offset.x), along(offset.y))
+}
+
 impl Placement {
-    fn shapes(self, mouse: Point, snap_step: i64) -> Vec<Boundary> {
+    fn shapes(self, mouse: Point, snap_step: i64, square: bool) -> Vec<Boundary> {
         match self {
-            Self::Draw { layer, anchor } => {
-                Boundary::rectangle(layer, anchor, grid::snap(mouse, snap_step))
-                    .into_iter()
-                    .collect()
-            }
+            Self::Draw { layer, anchor, .. } => Boundary::rectangle(
+                layer,
+                anchor,
+                opposite_corner(anchor, mouse, snap_step, square),
+            )
+            .into_iter()
+            .collect(),
             Self::Move {
                 mut boundaries,
                 anchor,
@@ -56,8 +70,21 @@ impl Preview {
             return;
         };
         let selected = matches!(self.placement, Placement::Move { .. });
+        let erasing = matches!(
+            self.placement,
+            Placement::Draw {
+                mode: DrawMode::Erase,
+                ..
+            }
+        );
         let mouse = vp.screen_to_cell(window.mouse_position());
-        let shapes = self.placement.shapes(mouse, self.snap_step);
+        let shapes = self
+            .placement
+            .shapes(mouse, self.snap_step, window.modifiers().shift);
+        if erasing {
+            painter::paint_eraser(window, &vp, &shapes);
+            return;
+        }
         painter::paint_placement(window, &vp, &shapes, &self.highlighted_layers, selected);
     }
 }
@@ -104,14 +131,26 @@ mod tests {
     fn drawing_snaps_the_corner_under_the_mouse() {
         let shapes = |mouse| {
             Placement::Draw {
+                mode: DrawMode::Draw,
                 layer: 11,
                 anchor: Point::new(0, 0),
             }
-            .shapes(mouse, 25)
+            .shapes(mouse, 25, false)
         };
         let expected = Boundary::rectangle(11, Point::new(0, 0), Point::new(100, 50));
         assert_eq!(shapes(Point::new(104, 41)), Vec::from_iter(expected));
         assert!(shapes(Point::new(104, 3)).is_empty());
+    }
+
+    #[test]
+    fn squares_take_the_longer_side_towards_the_mouse() {
+        let anchor = Point::new(100, 100);
+        let corner = |x, y| opposite_corner(anchor, Point::new(x, y), 25, true);
+        assert_eq!(corner(204, 141), Point::new(200, 200));
+        assert_eq!(corner(80, 251), Point::new(-50, 250));
+        assert_eq!(corner(0, 99), Point::new(0, 200));
+        assert_eq!(corner(60, 0), Point::new(0, 0));
+        assert_eq!(corner(101, 99), anchor);
     }
 
     #[test]
@@ -125,7 +164,7 @@ mod tests {
             anchor: Point::new(5, 5),
         };
         assert_eq!(
-            placement.shapes(Point::new(31, 4), 25),
+            placement.shapes(Point::new(31, 4), 25, false),
             [rectangle(28, 4), rectangle(75, 60)]
         );
     }

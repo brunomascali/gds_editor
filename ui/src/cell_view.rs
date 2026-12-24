@@ -21,8 +21,8 @@ use crate::{
     drc::DrcStatus,
     grid, labels, layers,
     painter::{self, Overlay},
-    placement::{Placement, Pointer, Preview},
-    toolbar::Tool,
+    placement::{Placement, Pointer, Preview, opposite_corner},
+    toolbar::{DrawMode, Tool},
     viewport::Viewport,
     zoom_controls::zoom_controls,
 };
@@ -60,6 +60,7 @@ pub struct CellView {
     press_position: Option<Point<Pixels>>,
     panning: bool,
     current_tool: Tool,
+    draw_mode: DrawMode,
 
     path: Option<PathBuf>,
 }
@@ -98,6 +99,7 @@ impl CellView {
             press_position: None,
             panning: false,
             current_tool: Tool::Select,
+            draw_mode: DrawMode::Draw,
             path: None,
         }
     }
@@ -254,7 +256,11 @@ impl CellView {
             return Some(Placement::Move { boundaries, anchor });
         }
         let (anchor, layer) = self.draw_anchor.zip(self.active_layer)?;
-        Some(Placement::Draw { layer, anchor })
+        Some(Placement::Draw {
+            mode: self.draw_mode,
+            layer,
+            anchor,
+        })
     }
 
     pub fn preview(&self, cx: &App) -> Option<Preview> {
@@ -300,6 +306,15 @@ impl CellView {
         self.draw_anchor = None;
         println!("Selecting tool: {:?}", tool);
         cx.notify();
+    }
+
+    pub fn draw_mode(&self) -> DrawMode {
+        self.draw_mode
+    }
+
+    pub fn draw_with(&mut self, mode: DrawMode, cx: &mut Context<Self>) {
+        self.draw_mode = mode;
+        self.set_tool(Tool::Draw, cx);
     }
 
     pub fn set_path(&mut self, path: PathBuf) {
@@ -482,7 +497,7 @@ impl CellView {
                 return;
             }
             Tool::Draw => {
-                self.draw_click(cx, grid::snap(position, step));
+                self.draw_click(cx, position, step, event.modifiers().shift);
                 return;
             }
             Tool::Select => {}
@@ -542,7 +557,13 @@ impl CellView {
         cx.notify();
     }
 
-    fn draw_click(&mut self, cx: &mut Context<Self>, position: gds::Point) {
+    fn draw_click(
+        &mut self,
+        cx: &mut Context<Self>,
+        position: gds::Point,
+        step: i64,
+        square: bool,
+    ) {
         let Some(layer) = self.active_layer else {
             return;
         };
@@ -550,22 +571,29 @@ impl CellView {
         cx.notify();
 
         let Some(anchor) = self.draw_anchor else {
-            self.draw_anchor = Some(position);
+            self.draw_anchor = Some(grid::snap(position, step));
             return;
         };
-        let Some(rectangle) = gds::Boundary::rectangle(layer, anchor, position) else {
+        let corner = opposite_corner(anchor, position, step, square);
+        let Some(rectangle) = gds::Boundary::rectangle(layer, anchor, corner) else {
             return;
         };
         self.draw_anchor = None;
-        let action = self.library.update(cx, |library, cx| {
+        let replacement = self.library.update(cx, |library, cx| {
             let cell = library.cell_mut(&self.current_cell)?;
-            let index = cell.elements.len();
-            cell.add_element(index, gds::Element::Boundary(rectangle));
+            let replacement = match self.draw_mode {
+                DrawMode::Draw => cell.add_boundary(rectangle),
+                DrawMode::Merge => cell.merge_boundary(rectangle)?,
+                DrawMode::Erase => cell.erase_boundary(&rectangle)?,
+            };
             cx.notify();
-            Some(Action::AddElement { index })
+            Some(replacement)
         });
-        if let Some(action) = action {
-            self.record(action);
+        if let Some(replacement) = replacement {
+            if !replacement.indices.is_empty() {
+                self.selected.clear();
+            }
+            self.record(Action::Draw(replacement));
         }
     }
 
@@ -593,9 +621,7 @@ impl CellView {
                 return;
             };
             match action {
-                Action::AddElement { index } => {
-                    cell.remove_element(index);
-                }
+                Action::Draw(replacement) => cell.restore(replacement),
                 Action::DeleteElement { index, element } => {
                     cell.add_element(index, element);
                 }
@@ -712,6 +738,11 @@ impl Render for CellView {
                 }
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| this.zoom(cx, event)))
+            .on_modifiers_changed(cx.listener(|this, _, _window, cx| {
+                if this.draw_anchor.is_some() {
+                    this.pointer.update(cx, |_, cx| cx.notify());
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 match event.keystroke.key.as_str() {
                     "delete" => this.delete_polygon(cx),

@@ -17,6 +17,8 @@ const LAYER_OUTLINE_WIDTH_PX: f32 = 1.0;
 const LAYER_HIGHLIGHT_WIDTH_PX: f32 = 2.0;
 const LAYER_DASH_PX: [f32; 2] = [6.0, 4.0];
 const MIN_CROSSED_SIZE_PX: f32 = 8.0;
+const ERASER_WIDTH_PX: f32 = 1.5;
+const ERASER_DASH_PX: [f32; 2] = [5.0, 4.0];
 const VIOLATION_EDGE_WIDTH_PX: f32 = 2.0;
 const VIOLATION_SIDE_WIDTH_PX: f32 = 1.0;
 const VIOLATION_SIDE_DASH_PX: [f32; 2] = [4.0, 3.0];
@@ -155,6 +157,25 @@ pub fn paint_placement(
         && let Ok(path) = selection.build()
     {
         window.paint_path(path, rgb(colors::SELECTION));
+    }
+}
+
+pub fn paint_eraser(window: &mut Window, vp: &Viewport, shapes: &[Boundary]) {
+    for shape in shapes {
+        let points = to_screen(vp, shape);
+        let mut fill = PathBuilder::fill();
+        let mut outline =
+            PathBuilder::stroke(px(ERASER_WIDTH_PX)).dash_array(&ERASER_DASH_PX.map(px));
+        trace(&mut fill, points.iter().copied());
+        trace(&mut outline, points);
+        for (path, color) in [
+            (fill, colors::eraser_color()),
+            (outline, rgb(colors::SELECTION)),
+        ] {
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
     }
 }
 

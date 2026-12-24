@@ -4,7 +4,12 @@ use gpui_kit::{
     div, px, rgb,
 };
 
-use crate::{cell_view::CellView, colors, layers, toolbar::Tool, units::format_length};
+use crate::{
+    cell_view::CellView,
+    colors, layers,
+    toolbar::{DrawMode, Tool},
+    units::format_length,
+};
 
 pub struct BottomBar {
     cell_view: Entity<CellView>,
@@ -24,7 +29,11 @@ impl Render for BottomBar {
         let cell_view = self.cell_view.read(cx);
         let position = position_text(cell_view.pointer().read(cx).position, cell_view.db_unit(cx));
         let status = [
-            tool_text(cell_view.tool(), cell_view.active_layer()),
+            tool_text(
+                cell_view.tool(),
+                cell_view.draw_mode(),
+                cell_view.active_layer(),
+            ),
             format!("{} selected", cell_view.selected_count()),
             format!("Zoom {:.0}%", cell_view.zoom_percent()),
         ];
@@ -52,12 +61,19 @@ fn items(texts: impl IntoIterator<Item = String>) -> impl IntoElement {
     div().flex().items_center().gap(px(20.)).children(texts)
 }
 
-fn tool_text(tool: Tool, active_layer: Option<i16>) -> String {
-    match (tool, active_layer) {
-        (Tool::Draw, None) => "Select a layer to draw on".to_string(),
-        (Tool::Draw, Some(layer)) => format!("Tool: Draw on {}", layers::name(layer)),
-        _ => format!("Tool: {tool:?}"),
+fn tool_text(tool: Tool, draw_mode: DrawMode, active_layer: Option<i16>) -> String {
+    if tool != Tool::Draw {
+        return format!("Tool: {tool:?}");
     }
+    let Some(layer) = active_layer else {
+        return "Select a layer to draw on".to_string();
+    };
+    let preposition = match draw_mode {
+        DrawMode::Draw => "on",
+        DrawMode::Merge => "into",
+        DrawMode::Erase => "from",
+    };
+    format!("Tool: {draw_mode:?} {preposition} {}", layers::name(layer))
 }
 
 fn position_text(cursor: Option<Point>, db_unit: f64) -> Option<[String; 2]> {
@@ -74,9 +90,15 @@ mod tests {
 
     #[test]
     fn draw_tool_names_its_layer_or_asks_for_one() {
-        assert_eq!(tool_text(Tool::Draw, None), "Select a layer to draw on");
-        assert_eq!(tool_text(Tool::Draw, Some(11)), "Tool: Draw on metal1");
-        assert_eq!(tool_text(Tool::Select, Some(11)), "Tool: Select");
+        let draw = |mode, layer| tool_text(Tool::Draw, mode, layer);
+        assert_eq!(draw(DrawMode::Draw, None), "Select a layer to draw on");
+        assert_eq!(draw(DrawMode::Draw, Some(11)), "Tool: Draw on metal1");
+        assert_eq!(draw(DrawMode::Merge, Some(11)), "Tool: Merge into metal1");
+        assert_eq!(draw(DrawMode::Erase, Some(11)), "Tool: Erase from metal1");
+        assert_eq!(
+            tool_text(Tool::Select, DrawMode::Draw, Some(11)),
+            "Tool: Select"
+        );
     }
 
     #[test]

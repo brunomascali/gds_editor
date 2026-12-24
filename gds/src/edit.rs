@@ -1,0 +1,232 @@
+use crate::{BooleanOperation, Boundary, Cell, Element, combine};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replacement {
+    pub indices: Vec<usize>,
+    pub elements: Vec<Element>,
+    pub added: usize,
+}
+
+impl Cell {
+    pub fn add_boundary(&mut self, boundary: Boundary) -> Replacement {
+        self.replace(vec![], vec![boundary])
+    }
+
+    pub fn merge_boundary(&mut self, boundary: Boundary) -> Option<Replacement> {
+        let touching: Vec<(usize, &Boundary)> = self
+            .boundaries_on(boundary.layer)
+            .filter(|(_, other)| is_joined(other, &boundary))
+            .collect();
+        let Some(&(_, first)) = touching.first() else {
+            return Some(self.add_boundary(boundary));
+        };
+        let already_covered = touching.iter().any(|(_, other)| {
+            combine([&boundary], [*other], BooleanOperation::Not, boundary.layer).is_empty()
+        });
+        if touching.len() == 1 && already_covered {
+            return None;
+        }
+
+        let merged = combined(
+            touching.iter().map(|&(_, other)| other),
+            &boundary,
+            BooleanOperation::Or,
+            first,
+        );
+        let indices = touching.iter().map(|&(i, _)| i).collect();
+        Some(self.replace(indices, merged))
+    }
+
+    pub fn erase_boundary(&mut self, area: &Boundary) -> Option<Replacement> {
+        let (indices, remains): (Vec<usize>, Vec<Vec<Boundary>>) = self
+            .boundaries_on(area.layer)
+            .filter(|(_, other)| {
+                !combine([*other], [area], BooleanOperation::And, area.layer).is_empty()
+            })
+            .map(|(i, other)| (i, combined([other], area, BooleanOperation::Not, other)))
+            .unzip();
+        if indices.is_empty() {
+            return None;
+        }
+        Some(self.replace(indices, remains.concat()))
+    }
+
+    pub fn restore(&mut self, replacement: Replacement) {
+        let kept = self.elements.len().saturating_sub(replacement.added);
+        self.elements.truncate(kept);
+        self.add_elements(replacement.indices, replacement.elements);
+    }
+
+    fn replace(&mut self, mut indices: Vec<usize>, boundaries: Vec<Boundary>) -> Replacement {
+        indices.sort_unstable_by(|a, b| b.cmp(a));
+        let elements = self.remove_elements(indices.iter().copied());
+        let added = boundaries.len();
+        self.elements
+            .extend(boundaries.into_iter().map(Element::Boundary));
+        Replacement {
+            indices,
+            elements,
+            added,
+        }
+    }
+}
+
+fn is_joined(first: &Boundary, second: &Boundary) -> bool {
+    let pieces = |second: Option<&Boundary>| {
+        combine([first], second, BooleanOperation::Or, first.layer).len()
+    };
+    pieces(Some(second)) <= pieces(None)
+}
+
+fn combined<'a>(
+    boundaries: impl IntoIterator<Item = &'a Boundary>,
+    other: &'a Boundary,
+    operation: BooleanOperation,
+    like: &Boundary,
+) -> Vec<Boundary> {
+    combine(boundaries, [other], operation, like.layer)
+        .into_iter()
+        .map(|mut boundary| {
+            boundary.datatype = like.datatype;
+            if let Some(&first) = boundary.coordinates.first()
+                && boundary.coordinates.last() != Some(&first)
+            {
+                boundary.coordinates.push(first);
+            }
+            boundary
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Point;
+
+    const LAYER: i16 = 11;
+
+    fn rect(layer: i16, x0: i32, y0: i32, x1: i32, y1: i32) -> Boundary {
+        Boundary::rectangle(layer, Point::new(x0, y0), Point::new(x1, y1)).unwrap()
+    }
+
+    fn cell(boundaries: impl IntoIterator<Item = Boundary>) -> Cell {
+        Cell {
+            name: "TOP".into(),
+            elements: boundaries.into_iter().map(Element::Boundary).collect(),
+        }
+    }
+
+    fn areas(cell: &Cell, layer: i16) -> Vec<i64> {
+        let mut areas: Vec<_> = cell
+            .boundaries_on(layer)
+            .map(|(_, boundary)| boundary.area())
+            .collect();
+        areas.sort_unstable();
+        areas
+    }
+
+    fn assert_restores(before: &Cell, mut after: Cell, replacement: Replacement) {
+        after.restore(replacement);
+        assert_eq!(&after, before);
+    }
+
+    #[test]
+    fn adding_keeps_overlapping_polygons_apart() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10)]);
+        let mut after = before.clone();
+        let replacement = after.add_boundary(rect(LAYER, 5, 0, 15, 10));
+        assert_eq!(areas(&after, LAYER), [100, 100]);
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn merging_joins_only_touching_polygons_of_the_layer() {
+        let before = cell([
+            rect(LAYER, 0, 0, 10, 10),
+            rect(12, 0, 0, 10, 10),
+            rect(LAYER, 100, 0, 110, 10),
+            rect(LAYER, 20, 0, 30, 10),
+        ]);
+        let mut after = before.clone();
+        let replacement = after
+            .merge_boundary(rect(LAYER, 5, 0, 20, 10))
+            .expect("the layer changes");
+        assert_eq!(areas(&after, LAYER), [100, 300]);
+        assert_eq!(areas(&after, 12), [100]);
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn merging_away_from_everything_adds_the_polygon() {
+        let mut cell = cell([rect(LAYER, 0, 0, 10, 10)]);
+        let far = rect(LAYER, 50, 50, 60, 60);
+        let replacement = cell.merge_boundary(far.clone()).unwrap();
+        assert!(replacement.indices.is_empty());
+        assert_eq!(cell.elements.last(), Some(&Element::Boundary(far)));
+    }
+
+    #[test]
+    fn merging_inside_a_polygon_changes_nothing() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10)]);
+        let mut after = before.clone();
+        assert_eq!(after.merge_boundary(rect(LAYER, 2, 2, 8, 8)), None);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn erasing_across_a_polygon_splits_it() {
+        let before = cell([rect(12, 0, 0, 30, 10), rect(LAYER, 0, 0, 30, 10)]);
+        let mut after = before.clone();
+        let replacement = after
+            .erase_boundary(&rect(LAYER, 10, -5, 15, 15))
+            .expect("the layer changes");
+        assert_eq!(areas(&after, LAYER), [100, 150]);
+        assert_eq!(areas(&after, 12), [300]);
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn erasing_the_middle_leaves_a_hole_that_merging_fills() {
+        let mut cell = cell([rect(LAYER, 0, 0, 30, 30)]);
+        let hole = rect(LAYER, 10, 10, 20, 20);
+        cell.erase_boundary(&hole).unwrap();
+        assert_eq!(areas(&cell, LAYER), [800]);
+        assert_eq!(cell.boundaries_at(Point::new(15, 15)).count(), 0);
+
+        cell.merge_boundary(rect(LAYER, 12, 12, 18, 18)).unwrap();
+        assert_eq!(areas(&cell, LAYER), [36, 800]);
+
+        cell.merge_boundary(hole).unwrap();
+        assert_eq!(areas(&cell, LAYER), [900]);
+    }
+
+    #[test]
+    fn erasing_everything_removes_the_polygons() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10), rect(LAYER, 5, 0, 15, 10)]);
+        let mut after = before.clone();
+        let replacement = after.erase_boundary(&rect(LAYER, 0, 0, 20, 20)).unwrap();
+        assert!(after.elements.is_empty());
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn erasing_empty_space_changes_nothing() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10)]);
+        let mut after = before.clone();
+        assert_eq!(after.erase_boundary(&rect(LAYER, 10, 0, 20, 10)), None);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn edited_polygons_are_closed_and_keep_their_datatype() {
+        let mut original = rect(LAYER, 0, 0, 30, 30);
+        original.datatype = 7;
+        let mut cell = cell([original]);
+        cell.erase_boundary(&rect(LAYER, 10, 10, 20, 20)).unwrap();
+        cell.merge_boundary(rect(LAYER, 30, 0, 40, 10)).unwrap();
+        for (_, boundary) in cell.boundaries_on(LAYER) {
+            assert_eq!(boundary.datatype, 7);
+            assert_eq!(boundary.coordinates.first(), boundary.coordinates.last());
+        }
+    }
+}

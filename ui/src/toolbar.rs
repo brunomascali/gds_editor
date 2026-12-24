@@ -2,8 +2,9 @@ use gpui_kit::{
     App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Window,
     assets::IconName,
     component::{
-        ActiveTheme, Disableable, Selectable, Sizable,
-        button::{Button, ButtonCustomVariant, ButtonVariants},
+        ActiveTheme, Disableable, Selectable, Side, Sizable,
+        button::{Button, ButtonCustomVariant, ButtonVariants, DropdownButton},
+        menu::PopupMenuItem,
         toolbar::Toolbar as KitToolbar,
     },
     div,
@@ -24,6 +25,48 @@ pub enum Tool {
     Select,
     Move,
     Draw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawMode {
+    #[default]
+    Draw,
+    Merge,
+    Erase,
+}
+
+impl DrawMode {
+    const ALL: [Self; 3] = [Self::Draw, Self::Merge, Self::Erase];
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Draw => IconName::VectorPolygon,
+            Self::Merge => IconName::SquaresUnite,
+            Self::Erase => IconName::Eraser,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Draw => "Draw",
+            Self::Merge => "Merge",
+            Self::Erase => "Erase",
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            Self::Draw => {
+                "Draw a rectangle on the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+            }
+            Self::Merge => {
+                "Join a rectangle with the polygons it touches on the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+            }
+            Self::Erase => {
+                "Cut a rectangle out of the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+            }
+        }
+    }
 }
 
 pub struct Toolbar {
@@ -53,6 +96,38 @@ impl Toolbar {
             .tooltip(tooltip)
             .selected(active)
             .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| view.set_tool(tool, cx)))
+    }
+
+    fn draw_button(&self, cx: &Context<Self>) -> DropdownButton {
+        let mode = self.cell_view.read(cx).draw_mode();
+        let button = self.tool_button(
+            "tool-draw-mode",
+            mode.label(),
+            mode.icon(),
+            mode.tooltip(),
+            Tool::Draw,
+            cx,
+        );
+        let cell_view = self.cell_view.clone();
+
+        DropdownButton::new("tool-draw")
+            .button(button)
+            .menu_accessibility_label("Draw modes")
+            .dropdown_menu(move |menu, _, _| {
+                DrawMode::ALL
+                    .into_iter()
+                    .fold(menu.check_side(Side::Right), |menu, option| {
+                        let cell_view = cell_view.clone();
+                        menu.item(
+                            PopupMenuItem::new(option.label())
+                                .icon(option.icon())
+                                .checked(option == mode)
+                                .on_click(move |_, _, cx| {
+                                    cell_view.update(cx, |view, cx| view.draw_with(option, cx))
+                                }),
+                        )
+                    })
+            })
     }
 
     fn action_button(
@@ -128,14 +203,7 @@ impl Render for Toolbar {
                         Tool::Move,
                         cx,
                     ))
-                    .child(self.tool_button(
-                        "tool-draw",
-                        "Draw",
-                        IconName::VectorPolygon,
-                        "Draw rectangles on the selected layer: click two opposite corners (Esc cancels)",
-                        Tool::Draw,
-                        cx,
-                    ))
+                    .child(self.draw_button(cx))
                     .content(divider())
                     .child(
                         self.action_button(
