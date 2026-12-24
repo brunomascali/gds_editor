@@ -9,7 +9,7 @@ pub enum HistoryEntry {
 }
 
 pub enum Action {
-    Draw(Replacement),
+    Replace(Replacement),
     DeleteElement {
         index: usize,
         element: Element,

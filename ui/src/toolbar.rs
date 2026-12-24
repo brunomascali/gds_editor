@@ -198,7 +198,7 @@ impl Render for Toolbar {
                         "tool-select",
                         "Select",
                         IconName::MousePointer2,
-                        "Select polygons (Shift+click for several)",
+                        "Select polygons (Shift+click for several), then drag an edge to resize",
                         Tool::Select,
                         cx,
                     ))

@@ -57,7 +57,11 @@ impl Cell {
         self.add_elements(replacement.indices, replacement.elements);
     }
 
-    fn replace(&mut self, mut indices: Vec<usize>, boundaries: Vec<Boundary>) -> Replacement {
+    pub(crate) fn replace(
+        &mut self,
+        mut indices: Vec<usize>,
+        boundaries: Vec<Boundary>,
+    ) -> Replacement {
         indices.sort_unstable_by(|a, b| b.cmp(a));
         let elements = self.remove_elements(indices.iter().copied());
         let added = boundaries.len();
@@ -78,7 +82,7 @@ fn is_joined(first: &Boundary, second: &Boundary) -> bool {
     pieces(Some(second)) <= pieces(None)
 }
 
-fn combined<'a>(
+pub(crate) fn combined<'a>(
     boundaries: impl IntoIterator<Item = &'a Boundary>,
     other: &'a Boundary,
     operation: BooleanOperation,

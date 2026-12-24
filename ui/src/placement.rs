@@ -1,6 +1,6 @@
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
-use gds::{Boundary, Point};
+use gds::{Boundary, Edge, Point};
 use gpui_kit::{Context, Entity, IntoElement, Render, Styled, Window, canvas};
 
 use crate::{
@@ -24,6 +24,11 @@ pub enum Placement {
     Move {
         boundaries: Vec<Boundary>,
         anchor: Point,
+    },
+    Stretch {
+        boundary: Boundary,
+        side: Edge,
+        position: i32,
     },
 }
 
@@ -58,6 +63,13 @@ impl Placement {
                 }
                 boundaries
             }
+            Self::Stretch {
+                boundary,
+                side,
+                position,
+            } => boundary
+                .stretch(&side, position, snap_step as i32)
+                .unwrap_or_else(|| vec![boundary]),
         }
     }
 }
@@ -74,7 +86,10 @@ impl Preview {
         let Some(vp) = self.viewport.get() else {
             return;
         };
-        let selected = matches!(self.placement, Placement::Move { .. });
+        let selected = matches!(
+            self.placement,
+            Placement::Move { .. } | Placement::Stretch { .. }
+        );
         let erasing = matches!(
             self.placement,
             Placement::Draw {

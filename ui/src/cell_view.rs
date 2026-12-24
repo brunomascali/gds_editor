@@ -23,6 +23,7 @@ use crate::{
     painter::{self, Overlay},
     placement::{Placement, Pointer, Preview, opposite_corner},
     ruler::{self, Ruler, Snap},
+    stretch::{EdgeDrag, Grip},
     toolbar::{DrawMode, Tool},
     viewport::Viewport,
     zoom_controls::zoom_controls,
@@ -31,7 +32,7 @@ use crate::{
 pub const SAVE_PATH: &str = "./AND2_X1.gds";
 const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
-const PAN_THRESHOLD: f32 = 6.0;
+const DRAG_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 
 pub struct CellView {
@@ -42,6 +43,8 @@ pub struct CellView {
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
+    grip: Option<Grip>,
+    edge_drag: Option<EdgeDrag>,
     hidden_layers: HashSet<i16>,
     show_labels: bool,
     active_layer: Option<i16>,
@@ -62,6 +65,7 @@ pub struct CellView {
     start_mouse: Option<Point<Pixels>>,
     press_position: Option<Point<Pixels>>,
     panning: bool,
+    skip_click: bool,
     current_tool: Tool,
     draw_mode: DrawMode,
 
@@ -72,6 +76,8 @@ impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, _, cx| {
             this.drc.invalidate();
+            this.grip = None;
+            this.edge_drag = None;
             cx.notify();
         })
         .detach();
@@ -84,6 +90,8 @@ impl CellView {
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
             hovered: None,
+            grip: None,
+            edge_drag: None,
             hidden_layers: HashSet::from(layers::HIDDEN_BY_DEFAULT),
             show_labels: true,
             active_layer: None,
@@ -103,6 +111,7 @@ impl CellView {
             start_mouse: None,
             press_position: None,
             panning: false,
+            skip_click: false,
             current_tool: Tool::Select,
             draw_mode: DrawMode::Draw,
             path: None,
@@ -128,6 +137,8 @@ impl CellView {
         self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
         self.hovered = None;
+        self.grip = None;
+        self.edge_drag = None;
         self.set_pointer(None, cx);
         self.move_anchor = None;
         self.draw_anchor = None;
@@ -200,6 +211,7 @@ impl CellView {
             self.hidden_layers.extend(layers);
             self.selected.clear();
             self.hovered = None;
+            self.grip = None;
             self.move_anchor = None;
         } else {
             self.hidden_layers = HashSet::from(layers::HIDDEN_BY_DEFAULT);
@@ -224,6 +236,7 @@ impl CellView {
         });
         self.selected = selected;
         self.hovered = None;
+        self.grip = None;
         if self.selected.is_empty() {
             self.move_anchor = None;
         }
@@ -248,14 +261,32 @@ impl CellView {
     }
 
     pub fn is_placing(&self) -> bool {
-        self.draw_anchor.is_some() || self.move_anchor.is_some() || self.ruler_anchor.is_some()
+        self.draw_anchor.is_some()
+            || self.move_anchor.is_some()
+            || self.ruler_anchor.is_some()
+            || self.stretching().is_some()
     }
 
     pub fn follows_pointer(&self) -> bool {
         self.is_placing() || self.current_tool == Tool::Ruler
     }
 
+    fn stretching(&self) -> Option<&EdgeDrag> {
+        self.edge_drag.as_ref().filter(|drag| drag.started)
+    }
+
     fn placement(&self, cx: &App) -> Option<Placement> {
+        if let Some(drag) = self.stretching() {
+            let Grip { index, side } = drag.grip;
+            let gds::Element::Boundary(boundary) = self.get_cell(cx).elements.get(index)? else {
+                return None;
+            };
+            return Some(Placement::Stretch {
+                boundary: boundary.clone(),
+                side,
+                position: drag.position(grid::snap_step(self.db_unit(cx)))?,
+            });
+        }
         if let Some(anchor) = self.move_anchor {
             let elements = &self.get_cell(cx).elements;
             let boundaries = self
@@ -315,6 +346,8 @@ impl CellView {
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.current_tool = tool;
         self.hovered = None;
+        self.grip = None;
+        self.edge_drag = None;
         self.move_anchor = None;
         self.draw_anchor = None;
         self.ruler_anchor = None;
@@ -369,8 +402,7 @@ impl CellView {
             let Some(press) = self.press_position else {
                 return;
             };
-            let moved = event.position - press;
-            if moved.x.as_f32().hypot(moved.y.as_f32()) < PAN_THRESHOLD {
+            if !is_drag(press, event.position) {
                 return;
             }
             self.panning = true;
@@ -386,6 +418,81 @@ impl CellView {
         vp.off_y += (event.position.y - last.y).as_f32();
         self.viewport.set(Some(vp));
         cx.notify();
+    }
+
+    fn grip_at(&self, cx: &App, position: Point<Pixels>) -> Option<Grip> {
+        if self.current_tool != Tool::Select {
+            return None;
+        }
+        let viewport = self.viewport.get()?;
+        let elements = &self.get_cell(cx).elements;
+        let selected = self
+            .selected
+            .iter()
+            .filter_map(|&index| match elements.get(index)? {
+                gds::Element::Boundary(boundary) => Some((index, boundary)),
+                _ => None,
+            });
+        Grip::nearest(selected, viewport.screen_to_cell(position), viewport.scale)
+    }
+
+    fn press(&mut self, cx: &App, position: Point<Pixels>) {
+        self.press_position = Some(position);
+        self.start_mouse = None;
+        self.panning = false;
+        self.skip_click = false;
+        self.edge_drag = self
+            .grip_at(cx, position)
+            .zip(self.viewport.get())
+            .map(|(grip, vp)| EdgeDrag::new(grip, vp.screen_to_cell(position), position));
+    }
+
+    fn drag_edge(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
+        let Some((drag, viewport)) = self.edge_drag.as_mut().zip(self.viewport.get()) else {
+            return;
+        };
+        drag.mouse = viewport.screen_to_cell(position);
+        if !drag.started && is_drag(drag.press_position, position) {
+            drag.started = true;
+            self.grip = None;
+            self.hovered = None;
+            cx.notify();
+        }
+    }
+
+    fn cancel_edge_drag(&mut self) -> Option<EdgeDrag> {
+        let drag = self.edge_drag.take().filter(|drag| drag.started)?;
+        self.cancel_press();
+        self.skip_click = true;
+        Some(drag)
+    }
+
+    fn finish_edge_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.cancel_edge_drag() else {
+            return;
+        };
+        cx.notify();
+        let step = grid::snap_step(self.db_unit(cx));
+        let Some(position) = drag.position(step) else {
+            return;
+        };
+        let Grip { index, side } = drag.grip;
+        let edited = self.library.update(cx, |library, cx| {
+            let cell = library.cell_mut(&self.current_cell)?;
+            let replacement = cell.stretch(index, &side, position, step as i32)?;
+            cx.notify();
+            Some((replacement, cell.elements.len()))
+        });
+        if let Some((replacement, count)) = edited {
+            self.selected = self
+                .selected
+                .iter()
+                .filter(|&&i| i != index)
+                .map(|&i| if i > index { i - 1 } else { i })
+                .chain(count - replacement.added..count)
+                .collect();
+            self.record(Action::Replace(replacement));
+        }
     }
 
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
@@ -521,6 +628,10 @@ impl CellView {
             Tool::Select => {}
         }
         let clicked = self.visible_boundary_at(cx, position);
+        if clicked.is_none() && self.grip_at(cx, event.position()).is_some() {
+            return;
+        }
+        self.grip = None;
 
         if event.modifiers().shift {
             self.toggle_selected(clicked);
@@ -611,7 +722,7 @@ impl CellView {
             if !replacement.indices.is_empty() {
                 self.selected.clear();
             }
-            self.record(Action::Draw(replacement));
+            self.record(Action::Replace(replacement));
         }
     }
 
@@ -661,6 +772,10 @@ impl CellView {
     }
 
     pub fn cancel_placement(&mut self, cx: &mut Context<Self>) {
+        if self.cancel_edge_drag().is_some() {
+            cx.notify();
+            return;
+        }
         let moving = self.move_anchor.take().is_some();
         let drawing = self.draw_anchor.take().is_some();
         let measuring = self.ruler_anchor.take().is_some();
@@ -679,7 +794,7 @@ impl CellView {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.ruler_anchor.take().is_some() {
+        if self.cancel_edge_drag().is_some() || self.ruler_anchor.take().is_some() {
             cx.notify();
             return;
         }
@@ -706,7 +821,7 @@ impl CellView {
                 return;
             };
             match action {
-                Action::Draw(replacement) => cell.restore(replacement),
+                Action::Replace(replacement) => cell.restore(replacement),
                 Action::DeleteElement { index, element } => {
                     cell.add_element(index, element);
                 }
@@ -721,6 +836,16 @@ impl CellView {
         });
     }
 
+    fn lifted(&self) -> HashSet<usize> {
+        if self.move_anchor.is_some() {
+            return self.selected.clone();
+        }
+        self.stretching()
+            .map(|drag| drag.grip.index)
+            .into_iter()
+            .collect()
+    }
+
     fn update_cursor(&mut self, cx: &mut Context<Self>, position: Point<Pixels>) {
         let position = self.viewport.get().map(|vp| vp.screen_to_cell(position));
         self.set_pointer(position, cx);
@@ -728,7 +853,8 @@ impl CellView {
 
     fn mouse_left(&mut self, cx: &mut Context<Self>) {
         self.set_pointer(None, cx);
-        if self.hovered.take().is_some() {
+        let had_grip = self.grip.take().is_some();
+        if self.hovered.take().is_some() || had_grip {
             cx.notify();
         }
     }
@@ -737,15 +863,23 @@ impl CellView {
         if self.current_tool.places_points() || self.is_placing() {
             return;
         }
+        let grip = self.grip_at(cx, position);
         let hovered = self.viewport.get().and_then(|viewport| {
             let point = viewport.screen_to_cell(position);
             self.visible_boundary_at(cx, point)
         });
-        if hovered != self.hovered {
+        let hovered = hovered.filter(|_| grip.is_none());
+        if hovered != self.hovered || grip != self.grip {
             self.hovered = hovered;
+            self.grip = grip;
             cx.notify();
         }
     }
+}
+
+fn is_drag(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let moved = to - from;
+    moved.x.as_f32().hypot(moved.y.as_f32()) >= DRAG_THRESHOLD
 }
 
 impl Render for CellView {
@@ -764,7 +898,8 @@ impl Render for CellView {
             hovered: self.hovered,
             hidden_layers: self.hidden_layers.clone(),
             highlighted_layers: self.highlighted_layers.clone(),
-            moving: self.move_anchor.is_some(),
+            lifted: self.lifted(),
+            grip: self.grip.map(|grip| grip.side),
             user_unit: library.user_unit,
             show_labels: self.show_labels,
         };
@@ -777,6 +912,7 @@ impl Render for CellView {
         let db_unit = library.db_unit;
         let snap_step = grid::snap_step(db_unit);
         let rulers = self.rulers.clone();
+        let grip = self.stretching().map(|drag| drag.grip).or(self.grip);
 
         div()
             .id("cell-view")
@@ -786,13 +922,20 @@ impl Render for CellView {
             .when(self.tool().places_points(), |view| {
                 view.cursor(CursorStyle::Crosshair)
             })
+            .when_some(grip, |view, grip| view.cursor(grip.cursor()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
-                    this.press_position = Some(event.position);
-                    this.start_mouse = None;
-                    this.panning = false;
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.press(cx, event.position)
                 }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| this.finish_edge_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| this.finish_edge_drag(cx)),
             )
             .on_mouse_down(
                 MouseButton::Middle,
@@ -805,15 +948,19 @@ impl Render for CellView {
                 cx.listener(|this, _, _window, _cx| this.cancel_press()),
             )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                if std::mem::take(&mut this.panning) {
+                this.finish_edge_drag(cx);
+                if std::mem::take(&mut this.skip_click) || std::mem::take(&mut this.panning) {
                     return;
                 }
                 this.handle_click(cx, event, window)
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if event.dragging() || event.pressed_button == Some(MouseButton::Middle) {
+                if event.dragging() && this.edge_drag.is_some() {
+                    this.drag_edge(cx, event.position);
+                } else if event.dragging() || event.pressed_button == Some(MouseButton::Middle) {
                     this.move_around(cx, event);
                 } else {
+                    this.finish_edge_drag(cx);
                     this.update_hover(cx, event.position);
                 }
                 this.update_cursor(cx, event.position);

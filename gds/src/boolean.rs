@@ -23,6 +23,32 @@ pub fn combine<'a>(
     operation: BooleanOperation,
     layer: i16,
 ) -> Vec<Boundary> {
+    overlay(first, second, operation)
+        .into_iter()
+        .filter_map(|shape| {
+            let mut contours = shape.into_iter();
+            let outline = contours.next()?;
+            Some(Boundary {
+                layer,
+                coordinates: cut_to_holes(outline, contours.collect()),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn outlines(boundary: &Boundary) -> Vec<Vec<Point>> {
+    overlay([boundary], [], BooleanOperation::Or)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn overlay<'a>(
+    first: impl IntoIterator<Item = &'a Boundary>,
+    second: impl IntoIterator<Item = &'a Boundary>,
+    operation: BooleanOperation,
+) -> Vec<Vec<Vec<Point>>> {
     let mut overlay = Overlay::<i64>::new(0);
     for boundary in first {
         overlay.add_contour(&contour(boundary), ShapeType::Subject);
@@ -40,19 +66,16 @@ pub fn combine<'a>(
     overlay
         .overlay(rule, FillRule::NonZero)
         .into_iter()
-        .filter_map(|shape| {
-            let mut contours = shape.into_iter().map(|contour| {
-                contour
-                    .into_iter()
-                    .map(|p| Point::new(p.x as i32, p.y as i32))
-                    .collect()
-            });
-            let outline = contours.next()?;
-            Some(Boundary {
-                layer,
-                coordinates: cut_to_holes(outline, contours.collect()),
-                ..Default::default()
-            })
+        .map(|shape| {
+            shape
+                .into_iter()
+                .map(|contour| {
+                    contour
+                        .into_iter()
+                        .map(|p| Point::new(p.x as i32, p.y as i32))
+                        .collect()
+                })
+                .collect()
         })
         .collect()
 }

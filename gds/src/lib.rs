@@ -14,6 +14,7 @@ mod path_type;
 mod point;
 mod reader;
 mod record;
+mod stretch;
 mod units;
 
 pub use boolean::{BooleanOperation, combine};

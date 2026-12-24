@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use gds::{Boundary, EdgeRelation, Element};
+use gds::{Boundary, Edge, EdgeRelation, Element};
 use gpui_kit::{
     Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, Rgba, Window, px, rgb,
 };
@@ -13,6 +13,7 @@ use crate::{
 
 const SELECTION_WIDTH_PX: f32 = 2.0;
 const HOVER_WIDTH_PX: f32 = 1.5;
+const GRIP_WIDTH_PX: f32 = 4.0;
 const LAYER_OUTLINE_WIDTH_PX: f32 = 1.0;
 const LAYER_HIGHLIGHT_WIDTH_PX: f32 = 2.0;
 const LAYER_DASH_PX: [f32; 2] = [6.0, 4.0];
@@ -29,15 +30,10 @@ pub struct Overlay {
     pub hovered: Option<usize>,
     pub hidden_layers: HashSet<i16>,
     pub highlighted_layers: HashSet<i16>,
-    pub moving: bool,
+    pub lifted: HashSet<usize>,
+    pub grip: Option<Edge>,
     pub user_unit: f64,
     pub show_labels: bool,
-}
-
-impl Overlay {
-    fn is_being_moved(&self, index: usize) -> bool {
-        self.moving && self.selected.contains(&index)
-    }
 }
 
 struct LayerPaths {
@@ -215,7 +211,7 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
             continue;
         };
         let layer = boundary.layer;
-        if overlay.hidden_layers.contains(&layer) || overlay.is_being_moved(i) {
+        if overlay.hidden_layers.contains(&layer) || overlay.lifted.contains(&i) {
             continue;
         }
         let points = to_screen(vp, boundary);
@@ -236,11 +232,22 @@ pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], over
         window.paint_path(path, colors::hover_color());
     }
 
-    if !overlay.selected.is_empty()
-        && !overlay.moving
+    if !overlay.selected.is_subset(&overlay.lifted)
         && let Ok(path) = selection.build()
     {
         window.paint_path(path, rgb(colors::SELECTION));
+    }
+
+    if let Some(side) = overlay.grip {
+        let mut grip = PathBuilder::stroke(px(GRIP_WIDTH_PX));
+        segment(
+            &mut grip,
+            vp.cell_to_screen(side.start),
+            vp.cell_to_screen(side.end),
+        );
+        if let Ok(path) = grip.build() {
+            window.paint_path(path, rgb(colors::ACCENT));
+        }
     }
 }
 
@@ -319,18 +326,6 @@ mod tests {
         points.reverse();
         assert!(is_reversed(&points));
         assert!(is_reversed(&points[..4]));
-    }
-
-    #[test]
-    fn only_selected_elements_are_moved() {
-        let mut overlay = Overlay {
-            selected: HashSet::from([1]),
-            ..Default::default()
-        };
-        assert!(!overlay.is_being_moved(1));
-        overlay.moving = true;
-        assert!(overlay.is_being_moved(1));
-        assert!(!overlay.is_being_moved(0));
     }
 
     #[test]

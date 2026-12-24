@@ -12,6 +12,7 @@ mod painter;
 mod placement;
 mod rightmenu;
 mod ruler;
+mod stretch;
 mod toolbar;
 mod units;
 mod viewport;
