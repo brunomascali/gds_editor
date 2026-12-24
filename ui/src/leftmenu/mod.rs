@@ -20,29 +20,47 @@ use crate::{
 };
 
 pub struct LeftMenu {
-    pub cell_view: Entity<CellView>,
-    pub cell_selector: Entity<CellSelector>,
-    pub properties: Entity<Properties>,
-    pub drc_panel: Entity<DrcPanel>,
+    cell_view: Entity<CellView>,
+    cell_selector: Entity<CellSelector>,
+    properties: Entity<Properties>,
+    drc_panel: Entity<DrcPanel>,
 }
 
 impl LeftMenu {
-    fn run_drc_button(&self) -> Button {
+    pub fn new(
+        cell_view: Entity<CellView>,
+        cell_selector: Entity<CellSelector>,
+        properties: Entity<Properties>,
+        drc_panel: Entity<DrcPanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
+        Self {
+            cell_view,
+            cell_selector,
+            properties,
+            drc_panel,
+        }
+    }
+
+    fn run_drc_button(&self, cx: &Context<Self>) -> Button {
         let cell_view = self.cell_view.clone();
+        let running = cell_view.read(cx).is_locked();
 
         Button::new("run-drc")
             .primary()
             .cursor_pointer()
             .small()
             .icon(IconName::Play)
-            .label("Run DRC")
+            .label(if running { "Running" } else { "Run DRC" })
+            .loading(running)
             .tooltip("Check the current cell against the design rules")
             .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| view.run_drc(cx)))
     }
 }
 
 impl Render for LeftMenu {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
@@ -62,7 +80,7 @@ impl Render for LeftMenu {
                     .justify_between()
                     .pr_2()
                     .child(section_title("DRC"))
-                    .child(self.run_drc_button()),
+                    .child(self.run_drc_button(cx)),
             )
             .child(div().flex_1().min_h_0().child(self.drc_panel.clone()))
     }

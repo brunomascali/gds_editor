@@ -180,6 +180,7 @@ impl Render for Toolbar {
         let cell_view = self.cell_view.read(cx);
         let has_selection = cell_view.selected_count() > 0;
         let can_undo = cell_view.can_undo();
+        let locked = cell_view.is_locked();
 
         div()
             .bg(rgb(colors::TOOLBAR))
@@ -209,8 +210,8 @@ impl Render for Toolbar {
                         "Move polygons: click to pick up, click to place (Esc cancels)",
                         Tool::Move,
                         cx,
-                    ))
-                    .child(self.draw_button(cx))
+                    ).disabled(locked))
+                    .child(self.draw_button(cx).disabled(locked))
                     .child(self.tool_button(
                         "tool-ruler",
                         "Ruler",
@@ -238,7 +239,7 @@ impl Render for Toolbar {
                             "Delete the selection (Del)",
                             |view, cx| view.delete_polygon(cx),
                         )
-                        .disabled(!has_selection),
+                        .disabled(!has_selection || locked),
                     )
                     .content(divider())
                     .child(self.action_button(

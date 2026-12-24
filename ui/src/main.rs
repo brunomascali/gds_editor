@@ -135,11 +135,8 @@ fn main() {
                         cx.new(|cx| CellSelector::new(&library, cell_view.clone(), window, cx));
                     let properties = cx.new(|cx| Properties::new(cell_view.clone(), cx));
                     let drc_panel = cx.new(|cx| DrcPanel::new(cell_view.clone(), cx));
-                    let left_menu = cx.new(|_| LeftMenu {
-                        cell_view: cell_view.clone(),
-                        cell_selector,
-                        properties,
-                        drc_panel,
+                    let left_menu = cx.new(|cx| {
+                        LeftMenu::new(cell_view.clone(), cell_selector, properties, drc_panel, cx)
                     });
 
                     let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));

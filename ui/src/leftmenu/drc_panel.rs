@@ -101,7 +101,9 @@ impl Render for DrcPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.cell_view.read(cx).drc_status();
         let color = match status {
-            DrcStatus::NotRun | DrcStatus::Outdated => cx.theme().muted_foreground,
+            DrcStatus::NotRun | DrcStatus::Running | DrcStatus::Outdated => {
+                cx.theme().muted_foreground
+            }
             DrcStatus::Failed(_) => rgb(colors::DRC_FAILED).into(),
             DrcStatus::Finished { .. } if status.violation_count() > 0 => {
                 rgb(colors::DRC_FAILED).into()
@@ -142,6 +144,7 @@ impl Render for DrcPanel {
 fn status_label(status: &DrcStatus) -> String {
     let (results, elapsed) = match status {
         DrcStatus::NotRun => return "Not run".to_string(),
+        DrcStatus::Running => return "Checking, editing is locked".to_string(),
         DrcStatus::Outdated => return "Layout changed, run DRC again".to_string(),
         DrcStatus::Failed(error) => return error.clone(),
         DrcStatus::Finished { results, .. } if results.is_empty() => {
@@ -196,6 +199,10 @@ mod tests {
     #[test]
     fn labels_describe_the_status() {
         assert_eq!(status_label(&DrcStatus::NotRun), "Not run");
+        assert_eq!(
+            status_label(&DrcStatus::Running),
+            "Checking, editing is locked"
+        );
         let no_rules = DrcStatus::Finished {
             results: vec![],
             elapsed: Duration::ZERO,

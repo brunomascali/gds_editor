@@ -9,6 +9,7 @@ use gds::{Cell, EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan};
 pub enum DrcStatus {
     #[default]
     NotRun,
+    Running,
     Outdated,
     Failed(String),
     Finished {

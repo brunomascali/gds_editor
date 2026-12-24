@@ -403,6 +403,9 @@ impl CellView {
     }
 
     pub fn delete_polygon(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
         let mut indices: Vec<usize> = self.selected.drain().collect();
         indices.sort_unstable_by(|a, b| b.cmp(a));
 
@@ -455,7 +458,7 @@ impl CellView {
     }
 
     fn grip_at(&self, cx: &App, position: Point<Pixels>) -> Option<Grip> {
-        if self.current_tool != Tool::Select {
+        if self.current_tool != Tool::Select || self.is_locked() {
             return None;
         }
         let viewport = self.viewport.get()?;
@@ -585,20 +588,44 @@ impl CellView {
 
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
         let db_unit = self.db_unit(cx);
-        self.refresh = None;
-        self.drc = DrcStatus::run(&self.expanded.cell, RULES_PATH, db_unit);
-        self.start_blinking(cx);
+        let cell = self.expanded.cell.clone();
+        self.stop_editing();
+        self.drc = DrcStatus::Running;
+        self.finish_drc(
+            cx.background_spawn(async move { DrcStatus::run(&cell, RULES_PATH, db_unit) }),
+            cx,
+        );
         cx.notify();
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.drc == DrcStatus::Running
+    }
+
+    fn stop_editing(&mut self) {
+        self.cancel_edge_drag();
+        self.edge_drag = None;
+        self.move_anchor = None;
+        self.draw_anchor = None;
+        self.grip = None;
+    }
+
     fn refresh_drc(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.drc, DrcStatus::NotRun | DrcStatus::Failed(_)) {
+        if matches!(
+            self.drc,
+            DrcStatus::NotRun | DrcStatus::Running | DrcStatus::Failed(_)
+        ) {
             return;
         }
         let cell = self.expanded.cell.clone();
         let db_unit = self.db_unit(cx);
-        let check =
-            cx.background_spawn(async move { DrcStatus::refresh(&cell, RULES_PATH, db_unit) });
+        self.finish_drc(
+            cx.background_spawn(async move { DrcStatus::refresh(&cell, RULES_PATH, db_unit) }),
+            cx,
+        );
+    }
+
+    fn finish_drc(&mut self, check: Task<DrcStatus>, cx: &mut Context<Self>) {
         self.refresh = Some(cx.spawn(async move |this, cx| {
             let status = check.await;
             let _ = this.update(cx, |this, cx| {
@@ -732,6 +759,7 @@ impl CellView {
         let position = viewport.screen_to_cell(event.position());
         let step = grid::snap_step(self.db_unit(cx));
         match self.current_tool {
+            Tool::Move | Tool::Draw if self.is_locked() => return,
             Tool::Move => {
                 self.move_click(cx, position, step, event.modifiers().shift);
                 return;
@@ -900,7 +928,15 @@ impl CellView {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.history.is_empty() || self.ruler_anchor.is_some()
+        self.ruler_anchor.is_some()
+            || self
+                .history
+                .last()
+                .is_some_and(|entry| !self.blocks_undo(entry))
+    }
+
+    fn blocks_undo(&self, entry: &HistoryEntry) -> bool {
+        self.is_locked() && matches!(entry, HistoryEntry::Edit { .. })
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -909,6 +945,13 @@ impl CellView {
             || self.ruler_anchor.take().is_some()
         {
             cx.notify();
+            return;
+        }
+        if self
+            .history
+            .last()
+            .is_some_and(|entry| self.blocks_undo(entry))
+        {
             return;
         }
         match self.history.pop() {
