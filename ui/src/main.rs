@@ -3,9 +3,11 @@ mod assets;
 mod bottombar;
 mod cell_view;
 mod colors;
+mod coverage;
 mod drc;
 mod expanded;
 mod filepicker;
+mod gpu;
 mod grid;
 mod labels;
 mod layers;
@@ -14,6 +16,7 @@ mod live_drc;
 mod menubar;
 mod painter;
 mod placement;
+mod raster;
 mod rightmenu;
 mod ruler;
 mod stretch;
@@ -119,6 +122,7 @@ impl Render for Root {
 }
 
 fn main() {
+    gpu::prefer_hardware_on_wsl();
     let path = std::env::args_os()
         .nth(1)
         .map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from);

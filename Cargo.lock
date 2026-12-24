@@ -7087,6 +7087,8 @@ version = "0.1.0"
 dependencies = [
  "gds",
  "gpui-kit",
+ "image",
+ "tiny-skia-path",
 ]
 
 [[package]]

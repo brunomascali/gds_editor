@@ -1,22 +1,21 @@
 use gds::Point;
-use gpui_kit::{Bounds, Pixels, Window, fill, point, px, rgb, size};
+use gpui_kit::{Bounds, Pixels, point, px, size};
 
-use crate::{colors, units::MICRONS_PER_METER, viewport::Viewport};
+use crate::{units::MICRONS_PER_METER, viewport::Viewport};
 
 const MANUFACTURING_GRID_MICRONS: f64 = 0.0025;
 const MAX_GRID_MULTIPLE: i64 = 1000;
 const MIN_SPACING_PX: f32 = 16.0;
 const DOT_SIZE_PX: f32 = 2.0;
 
-pub fn paint(
-    window: &mut Window,
+pub fn dots(
     bounds: Bounds<Pixels>,
     vp: &Viewport,
     user_unit: f64,
     snap_step: i64,
-) {
+) -> Vec<Bounds<Pixels>> {
     let Some(step) = step(vp.scale, user_unit) else {
-        return;
+        return vec![];
     };
     let step = step.max(snap_step);
 
@@ -26,22 +25,22 @@ pub fn paint(
     let (min_y, max_y) = (bottom_right.y as i64, top_left.y as i64);
 
     let half = DOT_SIZE_PX / 2.0;
-    let color = rgb(colors::GRID);
+    let mut dots = vec![];
 
     let mut x = min_x.div_euclid(step) * step;
     while x <= max_x {
         let mut y = min_y.div_euclid(step) * step;
         while y <= max_y {
             let center = vp.cell_to_screen(Point::new(x as i32, y as i32));
-            let dot = Bounds {
+            dots.push(Bounds {
                 origin: point(center.x - px(half), center.y - px(half)),
                 size: size(px(DOT_SIZE_PX), px(DOT_SIZE_PX)),
-            };
-            window.paint_quad(fill(dot, color));
+            });
             y += step;
         }
         x += step;
     }
+    dots
 }
 
 fn step(scale: f32, user_unit: f64) -> Option<i64> {

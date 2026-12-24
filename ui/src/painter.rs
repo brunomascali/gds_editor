@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use gds::{Boundary, Edge, EdgeRelation, Element, Rect};
 use gpui_kit::{
     BorderStyle, Bounds, FillOptions, FillRule, PathBuilder, PathStyle, Pixels, Point, Rgba,
-    Window, fill, outline, px, rgb,
+    Window, fill, outline, point, px, rgb,
 };
 
 use crate::{
@@ -37,26 +37,74 @@ pub struct Overlay {
     pub show_labels: bool,
 }
 
-struct LayerPaths {
-    fill: PathBuilder,
-    outline: PathBuilder,
+pub trait Pen: Default {
+    fn move_to(&mut self, to: Point<Pixels>);
+    fn line_to(&mut self, to: Point<Pixels>);
+    fn close(&mut self);
 }
 
-impl LayerPaths {
-    fn new(style: LayerStyle, highlighted: bool) -> Self {
-        let width = if highlighted {
-            LAYER_HIGHLIGHT_WIDTH_PX
-        } else {
-            LAYER_OUTLINE_WIDTH_PX
+impl Pen for PathBuilder {
+    fn move_to(&mut self, to: Point<Pixels>) {
+        PathBuilder::move_to(self, to);
+    }
+
+    fn line_to(&mut self, to: Point<Pixels>) {
+        PathBuilder::line_to(self, to);
+    }
+
+    fn close(&mut self) {
+        PathBuilder::close(self);
+    }
+}
+
+pub trait Surface {
+    type Path: Pen;
+
+    fn fill(&mut self, path: Self::Path, color: Rgba);
+    fn stroke(&mut self, path: Self::Path, width: f32, dash: Option<[f32; 2]>, color: Rgba);
+}
+
+impl Surface for Window {
+    type Path = PathBuilder;
+
+    fn fill(&mut self, path: PathBuilder, color: Rgba) {
+        let style = PathStyle::Fill(FillOptions {
+            fill_rule: FillRule::NonZero,
+        });
+        if let Ok(path) = path.with_style(style).build() {
+            self.paint_path(path, color);
+        }
+    }
+
+    fn stroke(&mut self, path: PathBuilder, width: f32, dash: Option<[f32; 2]>, color: Rgba) {
+        let path = path.with_style(PathBuilder::stroke(px(width)).style);
+        let path = match dash {
+            Some(dash) => path.dash_array(&dash.map(px)),
+            None => path,
         };
-        let outline = PathBuilder::stroke(px(width));
+        if let Ok(path) = path.build() {
+            self.paint_path(path, color);
+        }
+    }
+}
+
+struct LayerPaths<P> {
+    fill: P,
+    outline: P,
+    straight_outline: P,
+    outline_width: f32,
+}
+
+impl<P: Pen> LayerPaths<P> {
+    fn new(highlighted: bool) -> Self {
         Self {
-            fill: PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
-                fill_rule: FillRule::NonZero,
-            })),
-            outline: match style {
-                LayerStyle::Dashed => outline.dash_array(&LAYER_DASH_PX.map(px)),
-                _ => outline,
+            fill: P::default(),
+            outline: P::default(),
+            straight_outline: P::default(),
+            outline_width: if highlighted {
+                LAYER_HIGHLIGHT_WIDTH_PX
+            } else {
+                LAYER_OUTLINE_WIDTH_PX
             },
         }
     }
@@ -69,7 +117,17 @@ impl LayerPaths {
                 trace(&mut self.fill, points.iter().copied());
             }
         }
-        trace(&mut self.outline, points.iter().copied());
+        let bars = (style != LayerStyle::Dashed)
+            .then(|| outline_bars(points, self.outline_width))
+            .flatten();
+        match bars {
+            Some(bars) => {
+                for (min, max) in bars {
+                    trace(&mut self.straight_outline, rectangle(min, max));
+                }
+            }
+            None => trace(&mut self.outline, points.iter().copied()),
+        }
         if style == LayerStyle::Cut {
             for (from, to) in cross(points).into_iter().flatten() {
                 segment(&mut self.outline, from, to);
@@ -77,16 +135,56 @@ impl LayerPaths {
         }
     }
 
-    fn paint(self, window: &mut Window, layer: i16, highlighted: bool) {
-        if let Some(color) = colors::layer_fill_color(layer, highlighted)
-            && let Ok(path) = self.fill.build()
-        {
-            window.paint_path(path, color);
+    fn paint(
+        self,
+        surface: &mut impl Surface<Path = P>,
+        style: LayerStyle,
+        layer: i16,
+        highlighted: bool,
+    ) {
+        if let Some(color) = colors::layer_fill_color(layer, highlighted) {
+            surface.fill(self.fill, color);
         }
-        if let Ok(path) = self.outline.build() {
-            window.paint_path(path, colors::layer_outline_color(layer, highlighted));
+        let color = colors::layer_outline_color(layer, highlighted);
+        let dash = (style == LayerStyle::Dashed).then_some(LAYER_DASH_PX);
+        surface.fill(self.straight_outline, color);
+        surface.stroke(self.outline, self.outline_width, dash, color);
+    }
+}
+
+pub fn rectangle(min: Point<Pixels>, max: Point<Pixels>) -> [Point<Pixels>; 4] {
+    [min, point(max.x, min.y), max, point(min.x, max.y)]
+}
+
+fn outline_bars(points: &[Point<Pixels>], width: f32) -> Option<Vec<Segment>> {
+    let half = point(px(width / 2.), px(width / 2.));
+    let bar = |a: Point<Pixels>, b: Point<Pixels>| {
+        (
+            point(a.x.min(b.x), a.y.min(b.y)) - half,
+            point(a.x.max(b.x), a.y.max(b.y)) + half,
+        )
+    };
+    let corners = match points {
+        [corners @ .., last] if corners.first() == Some(last) => corners,
+        corners => corners,
+    };
+    let next = corners.iter().cycle().skip(1);
+    if corners.is_empty()
+        || !corners
+            .iter()
+            .zip(next)
+            .all(|(a, b)| a.x == b.x || a.y == b.y)
+    {
+        return None;
+    }
+    if let &[a, _, c, _] = corners {
+        let size = c - a;
+        if size.x.abs().min(size.y.abs()) <= px(width) {
+            return Some(vec![bar(a, c)]);
         }
     }
+    let next = corners.iter().cycle().skip(1);
+    Some(corners.iter().zip(next).map(|(&a, &b)| bar(a, b)).collect())
 }
 
 fn is_reversed(points: &[Point<Pixels>]) -> bool {
@@ -103,10 +201,10 @@ fn is_reversed(points: &[Point<Pixels>]) -> bool {
     twice_area < 0.
 }
 
-type PathsByLayer = BTreeMap<(LayerStyle, i16), LayerPaths>;
+type PathsByLayer<P> = BTreeMap<(LayerStyle, i16), LayerPaths<P>>;
 
-fn add_shape(
-    paths: &mut PathsByLayer,
+fn add_shape<P: Pen>(
+    paths: &mut PathsByLayer<P>,
     layer: i16,
     points: &[Point<Pixels>],
     highlighted_layers: &HashSet<i16>,
@@ -114,13 +212,17 @@ fn add_shape(
     let style = layers::style(layer);
     paths
         .entry((style, layer))
-        .or_insert_with(|| LayerPaths::new(style, highlighted_layers.contains(&layer)))
+        .or_insert_with(|| LayerPaths::new(highlighted_layers.contains(&layer)))
         .add(style, points);
 }
 
-fn paint_layers(window: &mut Window, paths: PathsByLayer, highlighted_layers: &HashSet<i16>) {
-    for ((_, layer), layer_paths) in paths {
-        layer_paths.paint(window, layer, highlighted_layers.contains(&layer));
+fn paint_layers<S: Surface>(
+    surface: &mut S,
+    paths: PathsByLayer<S::Path>,
+    highlighted_layers: &HashSet<i16>,
+) {
+    for ((style, layer), layer_paths) in paths {
+        layer_paths.paint(surface, style, layer, highlighted_layers.contains(&layer));
     }
 }
 
@@ -130,6 +232,14 @@ fn to_screen(vp: &Viewport, boundary: &Boundary) -> Vec<Point<Pixels>> {
         .iter()
         .map(|&p| vp.cell_to_screen(p))
         .collect()
+}
+
+fn is_on_screen(points: &[Point<Pixels>], bounds: Bounds<Pixels>) -> bool {
+    let (min, max) = (bounds.origin, bounds.bottom_right());
+    points.iter().any(|p| p.x >= min.x)
+        && points.iter().any(|p| p.x <= max.x)
+        && points.iter().any(|p| p.y >= min.y)
+        && points.iter().any(|p| p.y <= max.y)
 }
 
 pub fn paint_placement(
@@ -209,44 +319,51 @@ pub fn paint_cross(window: &mut Window, bounds: Bounds<Pixels>, color: Rgba) {
     }
 }
 
-pub fn paint_cell(window: &mut Window, vp: &Viewport, elements: &[Element], overlay: &Overlay) {
-    let hovered = overlay.hovered.filter(|i| !overlay.selected.contains(i));
-
+pub fn paint_shapes<S: Surface>(
+    surface: &mut S,
+    bounds: Bounds<Pixels>,
+    vp: &Viewport,
+    elements: &[Element],
+    overlay: &Overlay,
+) {
     let mut paths = PathsByLayer::new();
-    let mut selection = PathBuilder::stroke(px(SELECTION_WIDTH_PX));
-    let mut hover = PathBuilder::stroke(px(HOVER_WIDTH_PX));
-
     for (i, element) in elements.iter().enumerate() {
         let Element::Boundary(boundary) = element else {
             continue;
         };
-        let layer = boundary.layer;
-        if overlay.hidden_layers.contains(&layer) || overlay.lifted.contains(&i) {
+        if overlay.hidden_layers.contains(&boundary.layer) || overlay.lifted.contains(&i) {
             continue;
         }
         let points = to_screen(vp, boundary);
-        add_shape(&mut paths, layer, &points, &overlay.highlighted_layers);
-
-        if overlay.selected.contains(&i) {
-            trace(&mut selection, points);
-        } else if hovered == Some(i) {
-            trace(&mut hover, points);
+        if is_on_screen(&points, bounds) {
+            add_shape(
+                &mut paths,
+                boundary.layer,
+                &points,
+                &overlay.highlighted_layers,
+            );
         }
     }
+    paint_layers(surface, paths, &overlay.highlighted_layers);
+}
 
-    paint_layers(window, paths, &overlay.highlighted_layers);
-
-    if hovered.is_some()
-        && let Ok(path) = hover.build()
-    {
-        window.paint_path(path, colors::hover_color());
-    }
-
-    if !overlay.selected.is_subset(&overlay.lifted)
-        && let Ok(path) = selection.build()
-    {
-        window.paint_path(path, rgb(colors::SELECTION));
-    }
+pub fn paint_marks(window: &mut Window, vp: &Viewport, elements: &[Element], overlay: &Overlay) {
+    let outlines = |indices: &mut dyn Iterator<Item = usize>| {
+        let mut path = PathBuilder::default();
+        for i in indices.filter(|i| !overlay.lifted.contains(i)) {
+            if let Some(Element::Boundary(boundary)) = elements.get(i)
+                && !overlay.hidden_layers.contains(&boundary.layer)
+            {
+                trace(&mut path, to_screen(vp, boundary));
+            }
+        }
+        path
+    };
+    let hovered = overlay.hovered.filter(|i| !overlay.selected.contains(i));
+    let hover = outlines(&mut hovered.into_iter());
+    let selection = outlines(&mut overlay.selected.iter().copied());
+    window.stroke(hover, HOVER_WIDTH_PX, None, colors::hover_color());
+    window.stroke(selection, SELECTION_WIDTH_PX, None, rgb(colors::SELECTION));
 
     if let Some(side) = overlay.grip {
         let mut grip = PathBuilder::stroke(px(GRIP_WIDTH_PX));
@@ -291,12 +408,12 @@ pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRe
     }
 }
 
-pub fn segment(path: &mut PathBuilder, from: Point<Pixels>, to: Point<Pixels>) {
+pub fn segment(path: &mut impl Pen, from: Point<Pixels>, to: Point<Pixels>) {
     path.move_to(from);
     path.line_to(to);
 }
 
-fn trace(path: &mut PathBuilder, points: impl IntoIterator<Item = Point<Pixels>>) {
+pub fn trace(path: &mut impl Pen, points: impl IntoIterator<Item = Point<Pixels>>) {
     let mut points = points.into_iter();
     let Some(first) = points.next() else {
         return;
@@ -311,7 +428,6 @@ fn trace(path: &mut PathBuilder, points: impl IntoIterator<Item = Point<Pixels>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::point;
 
     fn square(size: f32) -> Vec<Point<Pixels>> {
         [(0., 0.), (size, 0.), (size, size), (0., size), (0., 0.)]
@@ -336,6 +452,53 @@ mod tests {
         points.reverse();
         assert!(is_reversed(&points));
         assert!(is_reversed(&points[..4]));
+    }
+
+    #[test]
+    fn shapes_outside_the_canvas_are_not_painted() {
+        let canvas = Bounds::from_corners(point(px(100.), px(100.)), point(px(200.), px(200.)));
+        let at = |x: f32, y: f32| {
+            let points: Vec<_> = square(20.)
+                .into_iter()
+                .map(|p| p + point(px(x), px(y)))
+                .collect();
+            is_on_screen(&points, canvas)
+        };
+        assert!(at(150., 150.));
+        assert!(at(90., 190.));
+        assert!(!at(50., 150.));
+        assert!(!at(150., 210.));
+        assert!(is_on_screen(&square(500.), canvas));
+    }
+
+    #[test]
+    fn an_outline_covers_half_its_width_on_both_sides() {
+        let corner = |x: f32, y: f32| point(px(x), px(y));
+        assert_eq!(
+            outline_bars(&square(10.), 2.),
+            Some(vec![
+                (corner(-1., -1.), corner(11., 1.)),
+                (corner(9., -1.), corner(11., 11.)),
+                (corner(-1., 9.), corner(11., 11.)),
+                (corner(-1., -1.), corner(1., 11.)),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_outline_of_a_tiny_square_is_solid() {
+        let corner = |x: f32, y: f32| point(px(x), px(y));
+        assert_eq!(
+            outline_bars(&square(1.), 1.),
+            Some(vec![(corner(-0.5, -0.5), corner(1.5, 1.5))])
+        );
+    }
+
+    #[test]
+    fn slanted_shapes_have_no_straight_outline() {
+        let triangle = [(0., 0.), (10., 0.), (0., 10.)].map(|(x, y)| point(px(x), px(y)));
+        assert_eq!(outline_bars(&triangle, 1.), None);
+        assert_eq!(outline_bars(&[], 1.), None);
     }
 
     #[test]

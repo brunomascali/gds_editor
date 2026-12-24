@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashSet,
     io,
     path::{Path, PathBuf},
@@ -25,6 +25,7 @@ use crate::{
     grid, labels, layers,
     painter::{self, Overlay},
     placement::{Edit, Placement, Pointer, Preview, opposite_corner},
+    raster::LayoutImage,
     ruler::{self, Ruler, Snap},
     stretch::{EdgeDrag, Grip},
     toolbar::{DrawMode, Tool},
@@ -44,6 +45,7 @@ pub struct CellView {
 
     viewport: Rc<Cell<Option<Viewport>>>,
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
+    layout_image: Rc<RefCell<LayoutImage>>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
     grip: Option<Grip>,
@@ -102,6 +104,7 @@ impl CellView {
             expanded,
             viewport: Rc::new(Cell::new(None)),
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
+            layout_image: Rc::default(),
             selected: HashSet::new(),
             hovered: None,
             grip: None,
@@ -1073,6 +1076,7 @@ impl Render for CellView {
         let cell = self.expanded.cell.clone();
         let viewport = self.viewport.clone();
         let canvas_bounds = self.canvas_bounds.clone();
+        let layout_image = self.layout_image.clone();
         let overlay = Overlay {
             selected: self.selected.clone(),
             hovered: self.hovered,
@@ -1088,7 +1092,6 @@ impl Render for CellView {
         } else {
             vec![]
         };
-        let user_unit = library.user_unit;
         let db_unit = library.db_unit;
         let snap_step = grid::snap_step(db_unit);
         let rulers = self.rulers.clone();
@@ -1188,8 +1191,10 @@ impl Render for CellView {
                             }
                         };
 
-                        grid::paint(window, bounds, &vp, user_unit, snap_step);
-                        painter::paint_cell(window, &vp, &cell.elements, &overlay);
+                        layout_image
+                            .borrow_mut()
+                            .paint(window, bounds, &vp, &cell, &overlay, snap_step);
+                        painter::paint_marks(window, &vp, &cell.elements, &overlay);
                         painter::paint_violations(window, &vp, &violations);
                         labels::paint(window, cx, bounds, &vp, &cell.elements, &overlay);
                         ruler::paint(window, cx, bounds, &vp, &rulers, db_unit);

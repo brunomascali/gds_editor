@@ -1,7 +1,7 @@
 use gds::{Point, Rect};
 use gpui_kit::{Bounds, Pixels, point, px};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     pub scale: f32,
     pub off_x: f32,

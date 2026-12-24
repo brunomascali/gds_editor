@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 gds = { path = "../gds" }
 gpui-kit = "0.13.0"
+image = { version = "0.25", default-features = false }
+tiny-skia-path = "0.12"

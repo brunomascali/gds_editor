@@ -50,7 +50,7 @@ impl<'a> RelationScanner<'a> {
                 Some(second) => second.as_slice(),
                 None => &first[position + 1..],
             };
-            for b in candidates {
+            for b in candidates.iter().filter(|b| self.within_reach(a, b)) {
                 let spaces = space::spaces(&a.edges, &b.edges, self.max_scan_distance);
                 if spaces.is_empty()
                     || a.boundary.encloses(b.boundary)
@@ -116,7 +116,10 @@ impl<'a> RelationScanner<'a> {
         let second = other.as_deref().unwrap_or(&first);
 
         for a in &first {
-            for b in second.iter().filter(|b| b.index != a.index) {
+            for b in second
+                .iter()
+                .filter(|b| b.index != a.index && self.within_reach(a, b))
+            {
                 let extensions = extension::extensions(&a.edges, &b.edges, self.max_scan_distance);
                 scan.relations.extend(
                     extensions
@@ -160,7 +163,7 @@ impl<'a> RelationScanner<'a> {
                 None => &first[position + 1..],
             };
             for b in candidates {
-                if bounds_overlap(&a.edges, &b.edges) {
+                if bounds_overlap(a.bounds, b.bounds) {
                     scan.relations.extend(
                         measure(&a.edges, &b.edges)
                             .into_iter()
@@ -181,13 +184,17 @@ impl<'a> RelationScanner<'a> {
             BooleanOperation::Or,
             layer,
         );
-        let outer: Vec<Vec<Edge>> = merged.iter().map(Boundary::edges).collect();
+        let outer: Vec<(Bounds, Vec<Edge>)> = merged
+            .iter()
+            .map(Boundary::edges)
+            .filter_map(|edges| Some((bounds(&edges)?, edges)))
+            .collect();
 
         for shape in self.shapes(around_layer, &mut scan.unsupported) {
             let nearby: Vec<Edge> = outer
                 .iter()
-                .filter(|edges| bounds_overlap(edges, &shape.edges))
-                .flatten()
+                .filter(|(bounds, _)| bounds_overlap(*bounds, shape.bounds))
+                .flat_map(|(_, edges)| edges)
                 .copied()
                 .collect();
             let enclosures = enclosure::enclosures(&nearby, &shape.edges, self.max_scan_distance);
@@ -202,16 +209,25 @@ impl<'a> RelationScanner<'a> {
         scan
     }
 
+    fn within_reach(&self, a: &Shape, b: &Shape) -> bool {
+        let reach = i64::from(self.max_scan_distance);
+        let near = |a: (i32, i32), b: (i32, i32)| {
+            i64::from(a.0) - i64::from(b.1) <= reach && i64::from(b.0) - i64::from(a.1) <= reach
+        };
+        near(a.bounds.0, b.bounds.0) && near(a.bounds.1, b.bounds.1)
+    }
+
     fn shapes(&self, layer: i16, unsupported: &mut Vec<usize>) -> Vec<Shape<'a>> {
         let mut shapes = Vec::new();
         for (index, boundary) in self.cell.boundaries_on(layer) {
             let edges = boundary.edges();
             if edges.iter().any(|edge| edge.orientation().is_none()) {
                 unsupported.push(index);
-            } else {
+            } else if let Some(bounds) = bounds(&edges) {
                 shapes.push(Shape {
                     index,
                     boundary,
+                    bounds,
                     edges,
                 });
             }
@@ -220,16 +236,19 @@ impl<'a> RelationScanner<'a> {
     }
 }
 
-fn bounds_overlap(first: &[Edge], second: &[Edge]) -> bool {
-    let overlap = |axis: fn(&Edge) -> i32| {
-        let range =
-            |edges: &[Edge]| Some((edges.iter().map(axis).min()?, edges.iter().map(axis).max()?));
-        match (range(first), range(second)) {
-            (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1,
-            _ => false,
-        }
+type Bounds = ((i32, i32), (i32, i32));
+
+fn bounds(edges: &[Edge]) -> Option<Bounds> {
+    let range = |axis: fn(&Edge) -> i32| {
+        let values = || edges.iter().map(axis);
+        Some((values().min()?, values().max()?))
     };
-    overlap(|edge| edge.start.x) && overlap(|edge| edge.start.y)
+    Some((range(|edge| edge.start.x)?, range(|edge| edge.start.y)?))
+}
+
+fn bounds_overlap(first: Bounds, second: Bounds) -> bool {
+    let overlap = |a: (i32, i32), b: (i32, i32)| a.0 < b.1 && b.0 < a.1;
+    overlap(first.0, second.0) && overlap(first.1, second.1)
 }
 
 fn unordered_edges(relation: &EdgeRelation) -> [[i32; 4]; 2] {
@@ -242,6 +261,7 @@ fn unordered_edges(relation: &EdgeRelation) -> [[i32; 4]; 2] {
 struct Shape<'a> {
     index: usize,
     boundary: &'a Boundary,
+    bounds: Bounds,
     edges: Vec<Edge>,
 }
 
