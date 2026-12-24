@@ -5,11 +5,13 @@ mod cell_view;
 mod colors;
 mod drc;
 mod expanded;
+mod filepicker;
 mod grid;
 mod labels;
 mod layers;
 mod leftmenu;
 mod live_drc;
+mod menubar;
 mod painter;
 mod placement;
 mod rightmenu;
@@ -23,11 +25,10 @@ mod zoom_controls;
 
 use std::path::PathBuf;
 
-use gds::read_file;
 use gpui_kit::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, QuitMode, Render,
-    StyleRefinement, Styled, TaskExt, Window, WindowBounds, WindowOptions, application, div, px,
-    rgb, size,
+    App, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    QuitMode, Render, StyleRefinement, Styled, TaskExt, Window, WindowBounds, WindowOptions,
+    application, div, px, rgb, size,
 };
 
 use gpui_kit::component::{h_resizable, resizable_panel};
@@ -36,6 +37,7 @@ use crate::leftmenu::LeftMenu;
 use crate::leftmenu::cell_selector::CellSelector;
 use crate::leftmenu::drc_panel::DrcPanel;
 use crate::leftmenu::properties::Properties;
+use crate::menubar::MenuBar;
 use crate::placement::PlacementPreview;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
@@ -44,6 +46,7 @@ use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
 const DEFAULT_PATH: &str = "testdata/stdcells.gds";
 
 struct Root {
+    menu_bar: Entity<MenuBar>,
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
     placement_preview: Entity<PlacementPreview>,
@@ -54,6 +57,20 @@ struct Root {
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let menu_bar_style = StyleRefinement::default()
+            .w_full()
+            .h(px(menubar::HEIGHT_PX))
+            .flex_shrink_0();
+        let command = |command: fn(&Entity<CellView>, &mut Window, &mut App)| {
+            let cell_view = self.cell_view.clone();
+            move |window: &mut Window, cx: &mut App| command(&cell_view, window, cx)
+        };
+        let (open, save, save_as) = (
+            command(menubar::open),
+            command(menubar::save),
+            command(menubar::save_as),
+        );
+
         let filled = StyleRefinement::default().size_full();
         let toolbar_style = StyleRefinement::default()
             .w_full()
@@ -65,6 +82,10 @@ impl Render for Root {
             .flex()
             .flex_col()
             .bg(rgb(colors::BACKGROUND))
+            .on_action(move |_: &menubar::Open, window, cx| open(window, cx))
+            .on_action(move |_: &menubar::Save, window, cx| save(window, cx))
+            .on_action(move |_: &menubar::SaveAs, window, cx| save_as(window, cx))
+            .child(self.menu_bar.clone().cached(menu_bar_style))
             .child(self.toolbar.clone().cached(toolbar_style))
             .child(
                 div().flex_1().min_h_0().child(
@@ -101,7 +122,10 @@ fn main() {
     let path = std::env::args_os()
         .nth(1)
         .map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from);
-    let lib = read_file(&path).unwrap();
+    let lib = match menubar::read_library(&path) {
+        Ok(lib) => lib,
+        Err(error) => return eprintln!("{error}"),
+    };
 
     application()
         .with_assets(assets::AppAssets)
@@ -109,6 +133,7 @@ fn main() {
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
             colors::apply_theme(cx);
+            menubar::bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
@@ -119,11 +144,9 @@ fn main() {
                 |window, cx| {
                     let library = cx.new(|_| lib);
 
-                    let cell_view = cx.new(|cx| {
-                        let mut cell_view = CellView::new(library.clone(), cx);
-                        cell_view.set_path(path);
-                        cell_view
-                    });
+                    let cell_view = cx.new(|cx| CellView::new(library.clone(), path, cx));
+                    cell_view.update(cx, |view, cx| view.focus(window, cx));
+                    let menu_bar = cx.new(|cx| MenuBar::new(cell_view.clone(), cx));
 
                     let placement_preview =
                         cx.new(|cx| PlacementPreview::new(cell_view.clone(), cx));
@@ -142,6 +165,7 @@ fn main() {
                     let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));
                     let right_menu = cx.new(|_| RightMenu { layer_list });
                     cx.new(|_| Root {
+                        menu_bar,
                         toolbar,
                         cell_view,
                         placement_preview,

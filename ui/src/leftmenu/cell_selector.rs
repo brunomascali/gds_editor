@@ -16,6 +16,17 @@ type CellNames = SearchableVec<SharedString>;
 pub struct CellSelector {
     cell_view: Entity<CellView>,
     combobox: Entity<ComboboxState<CellNames>>,
+    names: Vec<SharedString>,
+}
+
+fn cell_names(library: &Library) -> Vec<SharedString> {
+    let mut names: Vec<SharedString> = library
+        .cells
+        .iter()
+        .map(|cell| cell.name.clone().into())
+        .collect();
+    names.sort();
+    names
 }
 
 impl CellSelector {
@@ -25,19 +36,18 @@ impl CellSelector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut names: Vec<SharedString> = library
-            .read(cx)
-            .cells
-            .iter()
-            .map(|cell| cell.name.clone().into())
-            .collect();
-        names.sort();
+        let names = cell_names(library.read(cx));
 
         let combobox = cx.new(|cx| {
-            ComboboxState::new(SearchableVec::new(names), vec![], window, cx).searchable(true)
+            ComboboxState::new(SearchableVec::new(names.clone()), vec![], window, cx)
+                .searchable(true)
         });
         cx.subscribe_in(&combobox, window, Self::on_combobox_event)
             .detach();
+        cx.observe_in(library, window, |this, library, window, cx| {
+            this.show_names(cell_names(library.read(cx)), window, cx)
+        })
+        .detach();
         cx.observe_in(&cell_view, window, |this, _, window, cx| {
             this.show_current_cell(window, cx)
         })
@@ -46,6 +56,7 @@ impl CellSelector {
         let this = Self {
             cell_view,
             combobox,
+            names,
         };
         this.show_current_cell(window, cx);
         this
@@ -69,6 +80,23 @@ impl CellSelector {
             view.focus(window, cx);
         });
         combobox.update(cx, |state, cx| state.set_selected_values(names, window, cx));
+    }
+
+    fn show_names(
+        &mut self,
+        names: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if names == self.names {
+            return;
+        }
+        self.names = names.clone();
+        let current: SharedString = self.cell_view.read(cx).current_cell().to_string().into();
+        self.combobox.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(names), window, cx);
+            state.set_selected_values(&[current], window, cx);
+        });
     }
 
     fn show_current_cell(&self, window: &mut Window, cx: &mut Context<Self>) {

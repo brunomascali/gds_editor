@@ -12,10 +12,7 @@ use gpui_kit::{
     px, rgb,
 };
 
-use crate::{
-    cell_view::{CellView, SAVE_PATH},
-    colors,
-};
+use crate::{cell_view::CellView, colors, menubar};
 
 pub const HEIGHT_PX: f32 = 40.;
 
@@ -137,6 +134,14 @@ impl Toolbar {
             })
     }
 
+    fn save_button(&self) -> Button {
+        let cell_view = self.cell_view.clone();
+
+        toolbar_button("save", "Save", IconName::Save)
+            .tooltip("Save the file (Ctrl+S)")
+            .on_click(move |_, window, cx| menubar::save(&cell_view, window, cx))
+    }
+
     fn action_button(
         &self,
         id: &'static str,
@@ -242,13 +247,7 @@ impl Render for Toolbar {
                         .disabled(!has_selection || locked),
                     )
                     .content(divider())
-                    .child(self.action_button(
-                        "save",
-                        "Save",
-                        IconName::Save,
-                        format!("Save to {SAVE_PATH} (Ctrl+S)"),
-                        |view, cx| view.save(cx),
-                    )),
+                    .child(self.save_button()),
             )
     }
 }

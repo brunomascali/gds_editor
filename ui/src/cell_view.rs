@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     collections::HashSet,
+    io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -31,7 +32,6 @@ use crate::{
     zoom_controls::zoom_controls,
 };
 
-pub const SAVE_PATH: &str = "./AND2_X1.gds";
 pub const RULES_PATH: &str = "../gds/rules/freepdk45.toml";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -75,11 +75,12 @@ pub struct CellView {
     current_tool: Tool,
     draw_mode: DrawMode,
 
-    path: Option<PathBuf>,
+    path: PathBuf,
+    modified: bool,
 }
 
 impl CellView {
-    pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
+    pub fn new(library: Entity<Library>, path: PathBuf, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, library, cx| {
             this.expanded = Expanded::new(library.read(cx), &this.current_cell);
             if this.live_drc {
@@ -130,7 +131,8 @@ impl CellView {
             skip_click: false,
             current_tool: Tool::Select,
             draw_mode: DrawMode::Draw,
-            path: None,
+            path,
+            modified: false,
         }
     }
 
@@ -146,6 +148,10 @@ impl CellView {
         if name == self.current_cell || self.library.read(cx).cell(name).is_none() {
             return;
         }
+        self.show_cell(name, cx);
+    }
+
+    fn show_cell(&mut self, name: &str, cx: &mut Context<Self>) {
         self.current_cell = name.to_string();
         self.expanded = Expanded::new(self.library.read(cx), name);
         self.extents = self.library.read(cx).cell_extents(name);
@@ -169,7 +175,32 @@ impl CellView {
         cx.notify();
     }
 
+    pub fn open(&mut self, library: Library, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(name) = library.top_cell().map(|cell| cell.name.clone()) else {
+            return;
+        };
+        self.library.update(cx, |current, cx| {
+            *current = library;
+            cx.notify();
+        });
+        self.show_cell(&name, cx);
+        self.history.clear();
+        self.active_layer = None;
+        self.hidden_layers = HashSet::from(layers::HIDDEN_BY_DEFAULT);
+        self.path = path;
+        self.modified = false;
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.modified
+    }
+
     fn record(&mut self, action: Action) {
+        self.modified = true;
         self.history.push(HistoryEntry::Edit {
             cell: self.current_cell.clone(),
             action,
@@ -396,10 +427,6 @@ impl CellView {
     pub fn draw_with(&mut self, mode: DrawMode, cx: &mut Context<Self>) {
         self.draw_mode = mode;
         self.set_tool(Tool::Draw, cx);
-    }
-
-    pub fn set_path(&mut self, path: PathBuf) {
-        self.path = Some(path);
     }
 
     pub fn delete_polygon(&mut self, cx: &mut Context<Self>) {
@@ -689,16 +716,12 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn save(&self, cx: &mut Context<Self>) {
-        let library = self.library.clone().read(cx);
-        let path = Path::new(SAVE_PATH);
-        match gds::write_file(path, library) {
-            Ok(_) => println!(
-                "Saving {}",
-                path.canonicalize().unwrap().into_string().unwrap(),
-            ),
-            Err(_) => println!("Error saving"),
-        }
+    pub fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) -> io::Result<()> {
+        gds::write_file(&path, self.library.read(cx))?;
+        self.path = path;
+        self.modified = false;
+        cx.notify();
+        Ok(())
     }
 
     pub fn fit_to_screen(&mut self, cx: &mut Context<Self>) {
@@ -971,6 +994,7 @@ impl CellView {
     fn undo_edit(&mut self, cx: &mut Context<Self>, cell: String, action: Action) {
         self.set_current_cell(&cell, cx);
         self.selected.clear();
+        self.modified = true;
 
         self.library.update(cx, |library, cx| {
             let Some(cell) = library.cell_mut(&cell) else {
@@ -1144,7 +1168,6 @@ impl Render for CellView {
                     "delete" => this.delete_polygon(cx),
                     "f" => this.fit_to_screen(cx),
                     "escape" => this.cancel_placement(cx),
-                    "s" if event.keystroke.modifiers.control => this.save(cx),
                     "z" if event.keystroke.modifiers.control => this.undo(cx),
                     c => println!("key: {}", c),
                 }
