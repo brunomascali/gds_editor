@@ -400,7 +400,19 @@ mod tests {
         let rules = RuleFile::read(path).unwrap().rules(DB_UNIT);
         assert!(!rules.is_empty());
         for rule in rules {
-            assert!(rule.description.is_some(), "{}", rule.name);
+            let description = rule.description.unwrap_or_default();
+            assert!(!description.is_empty(), "{}", rule.name);
+            if let Some(min) = rule.min.filter(|&min| min > 0) {
+                let value = match f64::from(min) / 10. {
+                    nm if nm < 1000. => format!(": {nm} nm"),
+                    nm => format!(": {} µm", nm / 1000.),
+                };
+                assert!(
+                    description.ends_with(&value),
+                    "{}: {description}",
+                    rule.name
+                );
+            }
         }
     }
 
