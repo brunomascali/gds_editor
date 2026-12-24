@@ -4,7 +4,7 @@ use std::{
 };
 
 use gds::{
-    BooleanOperation, Boundary, Cell, Edge, EdgeRelation, Element, Point, Rect, Replacement, Rule,
+    BooleanOperation, Boundary, Cell, Edge, EdgeRelation, Element, Point, Rect, Replacement,
     RuleFile, combine,
 };
 
@@ -86,19 +86,20 @@ impl Change {
         let reach = rules.iter().flat_map(|rule| [rule.min, rule.max]);
         let area = grown(&area, reach.flatten().max().unwrap_or(0));
         let inputs = file.input_layers();
-        let nearby = |cell| file.with_derived_layers(&nearby(cell, &inputs, &area));
+        let nearby = |cell| file.prepare(&nearby(cell, &inputs, &area));
         let after = nearby(&self.after);
         let before = OnceCell::new();
 
         rules
             .iter()
             .flat_map(|rule| {
-                let failed = failures(&after, rule, db_unit);
+                let (failed, _) = find_violations(&after, rule, db_unit);
                 let known: HashSet<_> = if failed.is_empty() {
                     HashSet::new()
                 } else {
                     let before = before.get_or_init(|| nearby(&self.before));
-                    failures(before, rule, db_unit).iter().map(key).collect()
+                    let (known, _) = find_violations(before, rule, db_unit);
+                    known.iter().map(key).collect()
                 };
                 failed
                     .into_iter()
@@ -137,14 +138,6 @@ pub fn worst_of_each_rule(violations: &[LiveViolation]) -> Vec<&LiveViolation> {
         }
     }
     worst
-}
-
-fn failures(cell: &Cell, rule: &Rule, db_unit: f64) -> Vec<EdgeRelation> {
-    let (violations, _) = find_violations(cell, rule, db_unit);
-    violations
-        .into_iter()
-        .map(|(_, relation)| relation)
-        .collect()
 }
 
 fn key(relation: &EdgeRelation) -> [Edge; 2] {
@@ -279,6 +272,14 @@ mod tests {
             add(rect(12, 1500, 0, 2500, 1000)),
             ["VIA: not allowed here"]
         );
+    }
+
+    #[test]
+    fn touching_metal_counts_as_one_shape() {
+        let others = [rect(11, 0, 0, 1000, 1000)];
+        let add = |shape| violations(&others, None, Some(shape));
+        assert!(add(rect(11, 1000, 0, 1100, 1000)).is_empty());
+        assert!(add(rect(11, 900, 0, 1100, 1000)).is_empty());
     }
 
     #[test]

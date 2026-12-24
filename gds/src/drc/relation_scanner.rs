@@ -41,16 +41,19 @@ impl<'a> RelationScanner<'a> {
     pub fn spaces(&self, first_layer: i16, second_layer: i16) -> Scan<(usize, usize)> {
         let mut scan = Scan::default();
         let first = self.shapes(first_layer, &mut scan.unsupported);
-        let other =
-            (first_layer != second_layer).then(|| self.shapes(second_layer, &mut scan.unsupported));
+        if first_layer == second_layer {
+            let edges: Vec<(usize, Edge)> = first
+                .iter()
+                .flat_map(|shape| shape.edges.iter().map(|&edge| (shape.index, edge)))
+                .collect();
+            scan.relations = space::visible_spaces(&edges, self.max_scan_distance);
+            return scan;
+        }
+        let second = self.shapes(second_layer, &mut scan.unsupported);
 
         let mut seen = HashSet::new();
-        for (position, a) in first.iter().enumerate() {
-            let candidates = match &other {
-                Some(second) => second.as_slice(),
-                None => &first[position + 1..],
-            };
-            for b in candidates.iter().filter(|b| self.within_reach(a, b)) {
+        for a in &first {
+            for b in second.iter().filter(|b| self.within_reach(a, b)) {
                 let spaces = space::spaces(&a.edges, &b.edges, self.max_scan_distance);
                 if spaces.is_empty()
                     || a.boundary.encloses(b.boundary)
@@ -364,6 +367,50 @@ mod tests {
         assert_eq!(spaces(two_layers(), (9, 1)), [((0, 1), 4)]);
         assert_eq!(spaces(two_layers(), (1, 9)), [((1, 0), 4)]);
         assert!(spaces(two_layers(), (9, 9)).is_empty());
+    }
+
+    #[test]
+    fn spaces_inside_one_polygon_are_measured() {
+        let u = [
+            (0, 0),
+            (30, 0),
+            (30, 20),
+            (18, 20),
+            (18, 5),
+            (10, 5),
+            (10, 20),
+            (0, 20),
+        ];
+        assert_eq!(spaces(vec![boundary(9, &u)], (9, 9)), [((0, 0), 8)]);
+    }
+
+    #[test]
+    fn spaces_stop_at_the_nearest_polygon() {
+        let row = vec![
+            rect(9, 0, 0, 10, 10),
+            rect(9, 15, 0, 20, 4),
+            rect(9, 26, 0, 40, 10),
+        ];
+        assert_eq!(
+            spaces(row, (9, 9)),
+            [((0, 1), 5), ((0, 2), 16), ((1, 2), 6)]
+        );
+    }
+
+    #[test]
+    fn spaces_inside_a_hole_ignore_the_cut_leading_to_it() {
+        let ring = combine(
+            [&Boundary::rectangle(9, Point::new(0, 0), Point::new(60, 60)).unwrap()],
+            [&Boundary::rectangle(9, Point::new(20, 20), Point::new(27, 29)).unwrap()],
+            BooleanOperation::Not,
+            9,
+        );
+        let ring = ring.into_iter().map(Element::Boundary);
+        let outside = [rect(9, -5, 0, -2, 60)];
+        assert_eq!(
+            spaces(ring.chain(outside).collect(), (9, 9)),
+            [((0, 1), 2), ((0, 0), 7), ((0, 0), 9)]
+        );
     }
 
     #[test]

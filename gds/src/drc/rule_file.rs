@@ -10,7 +10,7 @@ use super::{
     Relation, Rule, Sides, Wide,
     derived::{self, Derivation, DerivedLayer},
 };
-use crate::{Cell, IntoDbUnits, Length};
+use crate::{BooleanOperation, Boundary, Cell, Element, IntoDbUnits, Length, combine};
 
 const LENGTH_TOLERANCE_NM: f64 = 1e-6;
 
@@ -148,12 +148,21 @@ impl RuleFile {
         Ok(file)
     }
 
-    pub fn with_derived_layers(&self, cell: &Cell) -> Cell {
-        let mut cell = cell.clone();
+    pub fn prepare(&self, cell: &Cell) -> Cell {
+        let used: BTreeSet<i16> = self.layers.values().copied().collect();
+        let mut prepared = Cell {
+            name: cell.name.clone(),
+            elements: cell
+                .layers()
+                .intersection(&used)
+                .flat_map(|&layer| merged(cell, layer))
+                .map(Element::Boundary)
+                .collect(),
+        };
         for derived in &self.derived {
-            derived.add_to(&mut cell);
+            derived.add_to(&mut prepared);
         }
-        cell
+        prepared
     }
 
     pub fn affected_by(&self, changed: &BTreeSet<i16>) -> Self {
@@ -300,6 +309,19 @@ impl RuleDefinition {
     }
 }
 
+fn merged(cell: &Cell, layer: i16) -> Vec<Boundary> {
+    let (straight, slanted): (Vec<_>, Vec<_>) = cell
+        .boundaries_on(layer)
+        .map(|(_, boundary)| boundary)
+        .partition(|boundary| {
+            let edges = boundary.edges();
+            edges.iter().all(|edge| edge.orientation().is_some())
+        });
+    let mut merged = combine(straight, [], BooleanOperation::Or, layer);
+    merged.extend(slanted.into_iter().cloned());
+    merged
+}
+
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
@@ -307,7 +329,7 @@ fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Er
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Boundary, Element, Nm, Point, RelationScanner, Um};
+    use crate::{Nm, Point, RelationScanner, Um};
 
     const DB_UNIT: f64 = 1e-10;
 
@@ -567,13 +589,41 @@ mod tests {
             name: "TOP".into(),
             elements: vec![rect(9, 40, -10, 50, 30), rect(1, 0, 0, 100, 20)],
         };
-        let derived = file.with_derived_layers(&cell);
-        assert_eq!(derived.elements[..2], cell.elements);
-
+        let prepared = file.prepare(&cell);
         let gate = file.rules(DB_UNIT)[0].layers.0;
-        let widths = RelationScanner::new(&derived, Nm(50.), DB_UNIT).widths(gate);
+        let widths = RelationScanner::new(&prepared, Nm(50.), DB_UNIT).widths(gate);
         let distances: Vec<_> = widths.relations.iter().map(|(_, w)| w.distance).collect();
         assert_eq!(distances, [10, 20]);
+    }
+
+    #[test]
+    fn touching_shapes_of_one_layer_are_merged() {
+        let file = RuleFile::parse(LAYERS).unwrap();
+        let slanted = Element::Boundary(Boundary {
+            layer: 9,
+            coordinates: vec![Point::new(20, 0), Point::new(30, 0), Point::new(20, 10)],
+            ..Default::default()
+        });
+        let cell = Cell {
+            name: "TOP".into(),
+            elements: vec![
+                rect(9, 0, 0, 10, 10),
+                rect(9, 10, 0, 20, 10),
+                rect(1, 5, 0, 15, 10),
+                slanted,
+                rect(77, 0, 0, 10, 10),
+            ],
+        };
+        let prepared = file.prepare(&cell);
+        let areas = |layer| -> Vec<i64> {
+            prepared
+                .boundaries_on(layer)
+                .map(|(_, boundary)| boundary.area())
+                .collect()
+        };
+        assert_eq!(areas(9), [200, 50]);
+        assert_eq!(areas(1), [100]);
+        assert!(areas(77).is_empty());
     }
 
     #[test]
@@ -587,7 +637,7 @@ mod tests {
             elements: vec![rect(9, 40, -10, 50, 30), rect(1, 0, 0, 100, 20)],
         };
         let area = |name: &str| -> i64 {
-            file.with_derived_layers(&cell)
+            file.prepare(&cell)
                 .boundaries_on(file.layers[name])
                 .map(|(_, boundary)| boundary.area())
                 .sum()

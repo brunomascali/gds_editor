@@ -2,7 +2,7 @@ use super::{
     EdgeRelation, Relation,
     edge_scan::{extent, trim},
 };
-use crate::edge::{Direction, Edge};
+use crate::edge::{Direction, Edge, Orientation};
 
 impl EdgeRelation {
     pub fn compute_space(first: Edge, second: Edge) -> Option<i32> {
@@ -27,6 +27,121 @@ pub(super) fn spaces(first: &[Edge], second: &[Edge], max_distance: i32) -> Vec<
         .flat_map(|&a| second.iter().filter_map(move |&b| space(a, b)))
         .filter(|space| space.distance <= max_distance)
         .collect()
+}
+
+pub(super) fn visible_spaces(
+    edges: &[(usize, Edge)],
+    max_distance: i32,
+) -> Vec<((usize, usize), EdgeRelation)> {
+    [
+        (Direction::Up, Orientation::Vertical),
+        (Direction::Left, Orientation::Horizontal),
+    ]
+    .into_iter()
+    .flat_map(|(direction, orientation)| {
+        let leaving = sides(edges, direction, orientation);
+        let entering = sides(edges, direction.opposite(), orientation);
+        leaving
+            .into_iter()
+            .flat_map(move |side| nearest(side, &entering, orientation, max_distance))
+            .collect::<Vec<_>>()
+    })
+    .collect()
+}
+
+#[derive(Clone, Copy)]
+struct Side {
+    element: usize,
+    edge: Edge,
+    position: i32,
+    low: i32,
+    high: i32,
+}
+
+fn sides(edges: &[(usize, Edge)], direction: Direction, orientation: Orientation) -> Vec<Side> {
+    let mut sides: Vec<Side> = edges
+        .iter()
+        .filter(|(_, edge)| edge.direction() == Some(direction))
+        .map(|&(element, edge)| {
+            let (low, high) = extent(edge, orientation);
+            let position = match orientation {
+                Orientation::Vertical => edge.start.x,
+                Orientation::Horizontal => edge.start.y,
+            };
+            Side {
+                element,
+                edge,
+                position,
+                low,
+                high,
+            }
+        })
+        .collect();
+    sides.sort_by_key(|side| (side.position, side.low, side.element));
+    sides.dedup_by(|next, side| {
+        let continues =
+            (side.element, side.position, side.high) == (next.element, next.position, next.low);
+        if continues {
+            side.high = next.high;
+            side.edge = match direction {
+                Direction::Up | Direction::Right => {
+                    Edge::from_vertices(side.edge.start, next.edge.end, side.edge.layer)
+                }
+                Direction::Down | Direction::Left => {
+                    Edge::from_vertices(next.edge.start, side.edge.end, side.edge.layer)
+                }
+            };
+        }
+        continues
+    });
+    sides
+}
+
+fn nearest(
+    side: Side,
+    entering: &[Side],
+    orientation: Orientation,
+    max_distance: i32,
+) -> Vec<((usize, usize), EdgeRelation)> {
+    let start = entering.partition_point(|other| other.position < side.position);
+    let limit = i64::from(side.position) + i64::from(max_distance);
+    let mut open = vec![(side.low, side.high)];
+    let mut spaces = Vec::new();
+
+    for other in entering[start..]
+        .iter()
+        .take_while(|other| i64::from(other.position) <= limit)
+    {
+        if open.is_empty() {
+            break;
+        }
+        let mut still_open = Vec::new();
+        for (from, to) in open {
+            let (low, high) = (from.max(other.low), to.min(other.high));
+            if low >= high {
+                still_open.push((from, to));
+                continue;
+            }
+            still_open.extend([(from, low), (high, to)].into_iter().filter(|(a, b)| a < b));
+            if other.position > side.position {
+                let (first, second) = if side.element <= other.element {
+                    (side, *other)
+                } else {
+                    (*other, side)
+                };
+                spaces.push((
+                    (first.element, second.element),
+                    EdgeRelation::new(
+                        trim(first.edge, orientation, low, high),
+                        trim(second.edge, orientation, low, high),
+                        Relation::Space,
+                    ),
+                ));
+            }
+        }
+        open = still_open;
+    }
+    spaces
 }
 
 fn space(first: Edge, second: Edge) -> Option<EdgeRelation> {
