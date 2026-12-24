@@ -68,6 +68,7 @@ pub struct CellView {
     live_drc: bool,
     refresh: Option<Task<()>>,
     hidden_rules: HashSet<String>,
+    show_violations: bool,
     violations_lit: bool,
     blink: Option<Task<()>>,
 
@@ -128,6 +129,7 @@ impl CellView {
             live_drc: true,
             refresh: None,
             hidden_rules: HashSet::new(),
+            show_violations: true,
             violations_lit: true,
             blink: None,
             start_mouse: None,
@@ -805,7 +807,7 @@ impl CellView {
             return false;
         }
         self.violations_lit = !self.violations_lit;
-        if self.drc.has_visible_violations(&self.hidden_rules) {
+        if self.show_violations && self.drc.has_visible_violations(&self.hidden_rules) {
             cx.notify();
         }
         true
@@ -813,6 +815,16 @@ impl CellView {
 
     pub fn drc_status(&self) -> &DrcStatus {
         &self.drc
+    }
+
+    pub fn violations_visible(&self) -> bool {
+        self.show_violations
+    }
+
+    pub fn toggle_violations(&mut self, cx: &mut Context<Self>) {
+        self.show_violations = !self.show_violations;
+        self.violations_lit = true;
+        cx.notify();
     }
 
     pub fn is_rule_visible(&self, name: &str) -> bool {
@@ -1200,7 +1212,7 @@ impl Render for CellView {
             user_unit: library.user_unit,
             show_labels: self.show_labels,
         };
-        let violations = if self.violations_lit {
+        let violations = if self.show_violations && self.violations_lit {
             self.drc.visible_violations(&self.hidden_rules)
         } else {
             vec![]
@@ -1287,6 +1299,7 @@ impl Render for CellView {
                 match event.keystroke.key.as_str() {
                     "delete" => this.delete_polygon(cx),
                     "f" => this.fit_to_screen(cx),
+                    "v" => this.toggle_violations(cx),
                     "escape" => this.cancel_placement(cx),
                     "z" if event.keystroke.modifiers.control => this.undo(cx),
                     c => println!("key: {}", c),

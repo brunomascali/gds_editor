@@ -275,11 +275,14 @@ impl Render for PlacementPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.cell_view.read(cx).preview(cx);
         self.update_live_check(preview.as_ref(), window, cx);
+        let cell_view = self.cell_view.read(cx);
         let violations: Vec<LiveViolation> = self
             .live_check
             .violations
             .iter()
-            .filter(|violation| self.cell_view.read(cx).is_rule_visible(&violation.rule))
+            .filter(|violation| {
+                cell_view.violations_visible() && cell_view.is_rule_visible(&violation.rule)
+            })
             .cloned()
             .collect();
         let cell_view = self.cell_view.clone();

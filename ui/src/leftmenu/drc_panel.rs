@@ -26,7 +26,13 @@ impl DrcPanel {
         Self { cell_view }
     }
 
-    fn live_row(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn switch_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        on_change: fn(&mut CellView, bool, &mut Context<CellView>),
+    ) -> impl IntoElement + use<> {
         let cell_view = self.cell_view.clone();
 
         div()
@@ -37,14 +43,14 @@ impl DrcPanel {
             .items_center()
             .justify_between()
             .text_color(rgb(colors::SELECTION))
-            .child("Check while editing")
+            .child(label)
             .child(
-                Switch::new("live-drc")
+                Switch::new(id)
                     .small()
                     .color(rgb(colors::ACCENT))
-                    .checked(self.cell_view.read(cx).is_live_drc())
-                    .on_change(move |live, _, cx| {
-                        cell_view.update(cx, |view, cx| view.set_live_drc(*live, cx))
+                    .checked(checked)
+                    .on_change(move |on, _, cx| {
+                        cell_view.update(cx, |view, cx| on_change(view, *on, cx))
                     }),
             )
     }
@@ -56,7 +62,11 @@ impl DrcPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let visible = self.cell_view.read(cx).is_rule_visible(&result.name);
-        let opacity = if visible { 1. } else { HIDDEN_OPACITY };
+        let opacity = if visible && self.cell_view.read(cx).violations_visible() {
+            1.
+        } else {
+            HIDDEN_OPACITY
+        };
         let count = result.violations.len();
         let cell_view = self.cell_view.clone();
         let name = result.name.clone();
@@ -99,7 +109,8 @@ impl DrcPanel {
 
 impl Render for DrcPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = self.cell_view.read(cx).drc_status();
+        let cell_view = self.cell_view.read(cx);
+        let status = cell_view.drc_status();
         let color = match status {
             DrcStatus::NotRun | DrcStatus::Running | DrcStatus::Outdated => {
                 cx.theme().muted_foreground
@@ -121,7 +132,18 @@ impl Render for DrcPanel {
             .flex()
             .flex_col()
             .text_size(px(13.))
-            .child(self.live_row(cx))
+            .child(self.switch_row(
+                "live-drc",
+                "Check while editing",
+                cell_view.is_live_drc(),
+                |view, live, cx| view.set_live_drc(live, cx),
+            ))
+            .child(self.switch_row(
+                "show-violations",
+                "Show violations (V)",
+                cell_view.violations_visible(),
+                |view, _, cx| view.toggle_violations(cx),
+            ))
             .child(
                 div()
                     .w_full()
