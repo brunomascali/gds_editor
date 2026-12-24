@@ -36,7 +36,9 @@ impl Render for Properties {
         let db_unit = cell_view.db_unit(cx);
         let properties = match (cell_view.selected_boundary(cx), cell_view.selected_count()) {
             (Some(boundary), _) => boundary_properties(boundary, db_unit).to_vec(),
-            (None, 0) => cell_properties(cell_view.get_cell(cx), db_unit),
+            (None, 0) => {
+                cell_properties(cell_view.get_cell(cx), cell_view.expanded_cell(), db_unit)
+            }
             (None, count) => {
                 return content
                     .text_color(muted)
@@ -61,19 +63,34 @@ impl Render for Properties {
     }
 }
 
-fn cell_properties(cell: &Cell, db_unit: f64) -> Vec<(&'static str, String)> {
+fn cell_properties(cell: &Cell, expanded: &Cell, db_unit: f64) -> Vec<(&'static str, String)> {
     let count = |matches: fn(&Element) -> bool| {
         let count = cell.elements.iter().filter(|e| matches(e)).count();
         count.to_string()
     };
     let mut properties = vec![];
-    if let Some((width, height)) = cell_size(cell) {
+    if let Some((width, height)) = cell_size(expanded) {
         properties.push(("Width", format_length(width, db_unit)));
         properties.push(("Height", format_length(height, db_unit)));
     }
     properties.push(("Polygons", count(|e| matches!(e, Element::Boundary(_)))));
+    let cells: usize = cell
+        .elements
+        .iter()
+        .filter_map(|element| match element {
+            Element::SRef(sref) => Some(sref.positions().len()),
+            _ => None,
+        })
+        .sum();
+    if cells > 0 {
+        properties.push(("Cells", cells.to_string()));
+    }
+    let paths = count(|e| matches!(e, Element::Path(_)));
+    if paths != "0" {
+        properties.push(("Paths", paths));
+    }
     properties.push(("Labels", count(|e| matches!(e, Element::Text(_)))));
-    properties.push(("Layers", cell.layers().len().to_string()));
+    properties.push(("Layers", expanded.layers().len().to_string()));
     properties
 }
 
@@ -126,13 +143,43 @@ mod tests {
             ],
         };
         assert_eq!(
-            cell_properties(&cell, 1e-10),
+            cell_properties(&cell, &cell, 1e-10),
             [
                 ("Width", "0.3000 µm".to_string()),
                 ("Height", "0.1000 µm".to_string()),
                 ("Polygons", "2".to_string()),
                 ("Labels", "1".to_string()),
                 ("Layers", "3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chip_counts_its_cells_and_measures_what_is_inside_them() {
+        let chip = Cell {
+            name: "CHIP".into(),
+            elements: vec![
+                Element::SRef(gds::SRef::default()),
+                Element::SRef(gds::SRef::default()),
+            ],
+        };
+        let expanded = Cell {
+            name: "CHIP".into(),
+            elements: vec![Element::Boundary(Boundary {
+                layer: 9,
+                coordinates: vec![Point::new(0, 0), Point::new(1000, 0), Point::new(1000, 500)],
+                ..Default::default()
+            })],
+        };
+        assert_eq!(
+            cell_properties(&chip, &expanded, 1e-10),
+            [
+                ("Width", "0.1000 µm".to_string()),
+                ("Height", "0.0500 µm".to_string()),
+                ("Polygons", "0".to_string()),
+                ("Cells", "2".to_string()),
+                ("Labels", "0".to_string()),
+                ("Layers", "1".to_string()),
             ]
         );
     }

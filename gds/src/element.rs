@@ -3,19 +3,38 @@ use crate::{
     edge::{Edge, Orientation},
     path_type::PathType,
     point::Point,
+    transform::Transform,
 };
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Property {
+    pub attribute: i16,
+    pub value: String,
+}
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Boundary {
     pub layer: i16,
     pub datatype: i16,
     pub coordinates: Vec<Point>,
+    pub properties: Vec<Property>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct SRef {
     pub cell: String,
     pub position: Point,
+    pub transform: Transform,
+    pub array: Option<Array>,
+    pub properties: Vec<Property>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Array {
+    pub columns: i16,
+    pub rows: i16,
+    pub column_span: Point,
+    pub row_span: Point,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -25,29 +44,18 @@ pub struct Path {
     pub path_type: PathType,
     pub width: i32,
     pub coordinates: Vec<Point>,
+    pub properties: Vec<Property>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Text {
     pub layer: i16,
     pub text: String,
     pub position: Point,
     pub text_type: i16,
     pub presentation: u16,
-    pub magnification: f64,
-}
-
-impl Default for Text {
-    fn default() -> Self {
-        Self {
-            layer: 0,
-            text: String::new(),
-            position: Point::default(),
-            text_type: 0,
-            presentation: 0,
-            magnification: 1.0,
-        }
-    }
+    pub transform: Transform,
+    pub properties: Vec<Property>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +64,26 @@ pub enum Element {
     Path(Path),
     SRef(SRef),
     Text(Text),
+}
+
+impl Element {
+    pub fn properties(&self) -> &[Property] {
+        match self {
+            Element::Boundary(boundary) => &boundary.properties,
+            Element::Path(path) => &path.properties,
+            Element::SRef(sref) => &sref.properties,
+            Element::Text(text) => &text.properties,
+        }
+    }
+
+    pub(crate) fn properties_mut(&mut self) -> &mut Vec<Property> {
+        match self {
+            Element::Boundary(boundary) => &mut boundary.properties,
+            Element::Path(path) => &mut path.properties,
+            Element::SRef(sref) => &mut sref.properties,
+            Element::Text(text) => &mut text.properties,
+        }
+    }
 }
 
 impl Boundary {
@@ -231,6 +259,26 @@ impl Path {
 }
 
 impl SRef {
+    pub fn positions(&self) -> Vec<Point> {
+        let Some(array) = self.array else {
+            return vec![self.position];
+        };
+        let share = |span: i32, index: i16, count: i16| {
+            (i64::from(span) * i64::from(index) / i64::from(count)) as i32
+        };
+        let step = |span: Point, index, count| {
+            Point::new(share(span.x, index, count), share(span.y, index, count))
+        };
+        (0..array.rows)
+            .flat_map(|row| (0..array.columns).map(move |column| (row, column)))
+            .map(|(row, column)| {
+                self.position
+                    + step(array.column_span, column, array.columns)
+                    + step(array.row_span, row, array.rows)
+            })
+            .collect()
+    }
+
     pub fn translate(&mut self, offset: Point) {
         self.position = self.position + offset;
     }
@@ -538,6 +586,7 @@ mod tests {
         let mut sref = Element::SRef(SRef {
             cell: "SUB".into(),
             position: Point::new(5, 5),
+            ..Default::default()
         });
         let mut text = Element::Text(Text {
             position: Point::new(-5, 0),

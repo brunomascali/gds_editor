@@ -83,6 +83,7 @@ fn decode(kind: RecordKind, datatype: DataTypeKind, p: &[u8]) -> Result<Record, 
         (R::BOUNDARY, D::NODATA) => Record::BOUNDARY,
         (R::PATH, D::NODATA) => Record::PATH,
         (R::SREF, D::NODATA) => Record::SREF,
+        (R::AREF, D::NODATA) => Record::AREF,
         (R::TEXT, D::NODATA) => Record::TEXT,
         (R::LAYER, D::INT2) => Record::LAYER(int2(p)?),
         (R::DATATYPE, D::INT2) => Record::DATATYPE(int2(p)?),
@@ -90,15 +91,22 @@ fn decode(kind: RecordKind, datatype: DataTypeKind, p: &[u8]) -> Result<Record, 
         (R::XY, D::INT4) => Record::XY(points(p)?),
         (R::ENDEL, D::NODATA) => Record::ENDEL,
         (R::SNAME, D::ASCIISTRING) => Record::SNAME(ascii(p)),
+        (R::COLROW, D::INT2) => match int2_array(p)?[..] {
+            [columns, rows] => Record::COLROW(columns, rows),
+            _ => return Err("COLROW should have two values".into()),
+        },
         (R::TEXTTYPE, D::INT2) => Record::TEXTTYPE(int2(p)?),
         (R::PRESENTATION, D::BITARRAY) => Record::PRESENTATION(bitarray(p)?),
         (R::STRING, D::ASCIISTRING) => Record::STRING(ascii(p)),
         (R::STRANS, D::BITARRAY) => Record::STRANS(bitarray(p)?),
         (R::MAG, D::REAL8) => Record::MAG(real8(p)?),
-        (R::PATHTYPE, D::INT2) => Record::PATHTYPE(PathType::from(int2(p)?)),
+        (R::ANGLE, D::REAL8) => Record::ANGLE(real8(p)?),
+        (R::PATHTYPE, D::INT2) => Record::PATHTYPE(PathType::try_from(int2(p)?)?),
+        (R::BGNEXTN, D::INT4) => Record::BGNEXTN(int4(p)?),
+        (R::ENDEXTN, D::INT4) => Record::ENDEXTN(int4(p)?),
         (R::PROPATTR, D::INT2) => Record::PROPATTR(int2(p)?),
         (R::PROPVALUE, D::ASCIISTRING) => Record::PROPVALUE(ascii(p)),
-        a => unimplemented!("{:?}", a),
+        (kind, datatype) => return Err(format!("Unsupported record: {kind:?} with {datatype:?}")),
     };
     Ok(record)
 }
@@ -166,8 +174,8 @@ fn two_dates(p: &[u8]) -> Result<(NaiveDateTime, NaiveDateTime), String> {
     if values.len() != 12 {
         return Err(format!("Expected 12 date values, got {}", values.len()));
     }
-    let first = date_from_gds_array(&values[..6]).unwrap();
-    let second = date_from_gds_array(&values[6..]).unwrap();
+    let first = date_from_gds_array(&values[..6]).unwrap_or_default();
+    let second = date_from_gds_array(&values[6..]).unwrap_or_default();
     Ok((first, second))
 }
 

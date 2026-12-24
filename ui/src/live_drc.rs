@@ -123,7 +123,7 @@ impl Change {
                 layer,
             )
         });
-        bounds(changed.flat_map(|boundary| boundary.coordinates))
+        Rect::around(changed.flat_map(|boundary| boundary.coordinates))
     }
 }
 
@@ -162,7 +162,7 @@ fn nearby(cell: &Cell, layers: &BTreeSet<i16>, area: &Rect) -> Cell {
             return false;
         };
         layers.contains(&boundary.layer)
-            && bounds(boundary.coordinates.iter().copied()).is_some_and(|bounds| {
+            && Rect::around(boundary.coordinates.iter().copied()).is_some_and(|bounds| {
                 bounds.min.x <= area.max.x
                     && area.min.x <= bounds.max.x
                     && bounds.min.y <= area.max.y
@@ -173,19 +173,6 @@ fn nearby(cell: &Cell, layers: &BTreeSet<i16>, area: &Rect) -> Cell {
         name: cell.name.clone(),
         elements: cell.elements.iter().filter(is_near).cloned().collect(),
     }
-}
-
-fn bounds(points: impl IntoIterator<Item = Point>) -> Option<Rect> {
-    points
-        .into_iter()
-        .map(|point| Rect {
-            min: point,
-            max: point,
-        })
-        .reduce(|a, b| Rect {
-            min: Point::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),
-            max: Point::new(a.max.x.max(b.max.x), a.max.y.max(b.max.y)),
-        })
 }
 
 fn grown(area: &Rect, distance: i32) -> Rect {

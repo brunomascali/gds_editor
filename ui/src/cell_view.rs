@@ -3,6 +3,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -19,6 +20,7 @@ use gpui_kit::{
 use crate::{
     action::{Action, HistoryEntry},
     drc::DrcStatus,
+    expanded::Expanded,
     grid, labels, layers,
     painter::{self, Overlay},
     placement::{Edit, Placement, Pointer, Preview, opposite_corner},
@@ -38,6 +40,7 @@ const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 pub struct CellView {
     library: Entity<Library>,
     current_cell: String,
+    expanded: Expanded,
 
     viewport: Rc<Cell<Option<Viewport>>>,
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -77,7 +80,8 @@ pub struct CellView {
 
 impl CellView {
     pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&library, |this, _, cx| {
+        cx.observe(&library, |this, library, cx| {
+            this.expanded = Expanded::new(library.read(cx), &this.current_cell);
             if this.live_drc {
                 this.refresh_drc(cx);
             } else {
@@ -88,11 +92,13 @@ impl CellView {
             cx.notify();
         })
         .detach();
-        let current_cell = library.read(cx).cells.first().unwrap().name.clone();
+        let current_cell = library.read(cx).top_cell().unwrap().name.clone();
+        let expanded = Expanded::new(library.read(cx), &current_cell);
         let extents = library.read(cx).cell_extents(&current_cell);
         Self {
             library,
             current_cell,
+            expanded,
             viewport: Rc::new(Cell::new(None)),
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             selected: HashSet::new(),
@@ -141,6 +147,7 @@ impl CellView {
             return;
         }
         self.current_cell = name.to_string();
+        self.expanded = Expanded::new(self.library.read(cx), name);
         self.extents = self.library.read(cx).cell_extents(name);
         self.viewport.set(None);
         self.selected.clear();
@@ -171,6 +178,10 @@ impl CellView {
 
     pub fn get_cell<'a>(&self, cx: &'a App) -> &'a gds::Cell {
         self.library.read(cx).cell(&self.current_cell).unwrap()
+    }
+
+    pub fn expanded_cell(&self) -> &Arc<gds::Cell> {
+        &self.expanded.cell
     }
 
     pub fn is_layer_visible(&self, layer: i16) -> bool {
@@ -209,8 +220,9 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn all_layers_visible(&self, cx: &App) -> bool {
-        self.get_cell(cx)
+    pub fn all_layers_visible(&self) -> bool {
+        self.expanded
+            .cell
             .layers()
             .into_iter()
             .filter(|layer| !layers::HIDDEN_BY_DEFAULT.contains(layer))
@@ -218,8 +230,8 @@ impl CellView {
     }
 
     pub fn toggle_all_layers(&mut self, cx: &mut Context<Self>) {
-        if self.all_layers_visible(cx) {
-            let layers = self.get_cell(cx).layers();
+        if self.all_layers_visible() {
+            let layers = self.expanded.cell.layers();
             self.hidden_layers.extend(layers);
             self.selected.clear();
             self.hovered = None;
@@ -574,7 +586,7 @@ impl CellView {
     pub fn run_drc(&mut self, cx: &mut Context<Self>) {
         let db_unit = self.db_unit(cx);
         self.refresh = None;
-        self.drc = DrcStatus::run(self.get_cell(cx), RULES_PATH, db_unit);
+        self.drc = DrcStatus::run(&self.expanded.cell, RULES_PATH, db_unit);
         self.start_blinking(cx);
         cx.notify();
     }
@@ -583,7 +595,7 @@ impl CellView {
         if matches!(self.drc, DrcStatus::NotRun | DrcStatus::Failed(_)) {
             return;
         }
-        let cell = self.get_cell(cx).clone();
+        let cell = self.expanded.cell.clone();
         let db_unit = self.db_unit(cx);
         let check =
             cx.background_spawn(async move { DrcStatus::refresh(&cell, RULES_PATH, db_unit) });
@@ -836,16 +848,11 @@ impl CellView {
     pub fn ruler_snap(&self, cx: &App, position: Point<Pixels>, straight: bool) -> Option<Snap> {
         let viewport = self.viewport.get()?;
         let edges: Vec<gds::Edge> = self
-            .get_cell(cx)
-            .elements
+            .expanded
+            .edges()
             .iter()
-            .filter_map(|element| match element {
-                gds::Element::Boundary(boundary) if self.is_layer_visible(boundary.layer) => {
-                    Some(boundary.edges())
-                }
-                _ => None,
-            })
-            .flatten()
+            .filter(|edge| self.is_layer_visible(edge.layer))
+            .copied()
             .collect();
         Some(ruler::snap(
             viewport.screen_to_cell(position),
@@ -996,7 +1003,7 @@ impl Render for CellView {
     ) -> impl IntoElement {
         let library = self.library.read(cx);
         let extents = self.extents.clone();
-        let elements = self.get_cell(cx).elements.clone();
+        let cell = self.expanded.cell.clone();
         let viewport = self.viewport.clone();
         let canvas_bounds = self.canvas_bounds.clone();
         let overlay = Overlay {
@@ -1116,9 +1123,9 @@ impl Render for CellView {
                         };
 
                         grid::paint(window, bounds, &vp, user_unit, snap_step);
-                        painter::paint_cell(window, &vp, &elements, &overlay);
+                        painter::paint_cell(window, &vp, &cell.elements, &overlay);
                         painter::paint_violations(window, &vp, &violations);
-                        labels::paint(window, cx, bounds, &vp, &elements, &overlay);
+                        labels::paint(window, cx, bounds, &vp, &cell.elements, &overlay);
                         ruler::paint(window, cx, bounds, &vp, &rulers, db_unit);
                     },
                 )

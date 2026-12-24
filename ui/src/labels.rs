@@ -10,6 +10,7 @@ use crate::{colors, painter::Overlay, viewport::Viewport};
 
 const SIZE_PX: f32 = 12.0;
 const MIN_DRAWN_SIZE_PX: f32 = 4.0;
+const OFF_SCREEN_MARGIN_PX: f32 = 200.0;
 const SHADOW_OFFSET_PX: f32 = 1.0;
 
 pub struct Label {
@@ -31,7 +32,11 @@ pub fn paint(
         return;
     }
     for text in visible_texts(elements, &overlay.hidden_layers) {
-        if is_too_small(text.magnification, overlay.user_unit, vp.scale) {
+        if is_too_small(text.transform.magnification, overlay.user_unit, vp.scale) {
+            continue;
+        }
+        let position = vp.cell_to_screen(text.position);
+        if !bounds.dilate(px(OFF_SCREEN_MARGIN_PX)).contains(&position) {
             continue;
         }
         let color = if overlay.highlighted_layers.contains(&text.layer) {
@@ -40,7 +45,7 @@ pub fn paint(
             rgb(colors::SELECTION)
         };
         let label = Label {
-            position: vp.cell_to_screen(text.position),
+            position,
             anchor: text.anchor(),
             text: text.text.replace(['\r', '\n'], " "),
             color: color.into(),

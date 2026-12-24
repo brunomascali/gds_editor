@@ -209,13 +209,13 @@ impl PlacementPreview {
             Arc::new(rules)
         });
         let rules = rules.clone();
-        let cell = cell_view.get_cell(cx).clone();
+        let cell = cell_view.expanded_cell().clone();
         let edit = cell_view.pending_edit();
         let db_unit = cell_view.db_unit(cx);
         let check = cx.background_spawn({
             let shapes = shapes.clone();
             async move {
-                Change::new(cell, |cell| edit.apply(cell, shapes))
+                Change::new(cell.as_ref().clone(), |cell| edit.apply(cell, shapes))
                     .map(|change| change.new_violations(&rules, db_unit))
                     .unwrap_or_default()
             }

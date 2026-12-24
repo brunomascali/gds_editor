@@ -8,13 +8,16 @@ mod edge;
 mod edit;
 mod element;
 mod encoder;
+mod expand;
 mod library;
 mod lower;
+mod outline;
 mod path_type;
 mod point;
 mod reader;
 mod record;
 mod stretch;
+mod transform;
 mod units;
 
 pub use boolean::{BooleanOperation, combine};
@@ -22,10 +25,11 @@ pub use cell::Cell;
 pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan, Sides, Wide};
 pub use edge::{Direction, Edge, Orientation};
 pub use edit::Replacement;
-pub use element::{Boundary, Element, Path, SRef, Text};
+pub use element::{Array, Boundary, Element, Path, Property, SRef, Text};
 pub use library::{Library, Rect};
 pub use path_type::PathType;
 pub use point::Point;
+pub use transform::Transform;
 pub use units::{DbUnits, IntoDbUnits, Length, Nm, Um};
 
 pub fn parse(bytes: &[u8]) -> io::Result<Library> {
@@ -45,7 +49,7 @@ pub fn write(library: &Library, out: impl io::Write) -> io::Result<()> {
 }
 
 pub fn write_file(path: impl AsRef<path::Path>, library: &Library) -> io::Result<()> {
-    let mut file = io::BufWriter::new(fs::File::create(path)?);
-    write(library, &mut file)?;
-    io::Write::flush(&mut file)
+    let mut bytes = vec![];
+    write(library, &mut bytes)?;
+    fs::write(path, bytes)
 }

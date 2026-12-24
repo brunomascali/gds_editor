@@ -27,34 +27,26 @@ impl Library {
     }
 
     pub fn cell_extents(&self, name: &str) -> Rect {
-        let mut rect = Rect::default();
+        let cell = self.expanded(name).unwrap_or_default();
+        let points = cell.elements.iter().flat_map(|element| match element {
+            Element::Boundary(boundary) => boundary.coordinates.as_slice(),
+            _ => &[],
+        });
+        Rect::around(points.copied()).unwrap_or_default()
+    }
+}
 
-        match self.cell(name) {
-            Some(cell) => {
-                for element in &cell.elements {
-                    match element {
-                        Element::Boundary(boundary) => {
-                            for Point { x, y } in &boundary.coordinates {
-                                rect.min.x = min(rect.min.x, *x);
-                                rect.min.y = min(rect.min.y, *y);
-                                rect.max.x = max(rect.max.x, *x);
-                                rect.max.y = max(rect.max.y, *y);
-                            }
-                        }
-                        Element::Path(path) => {
-                            for Point { x, y } in &path.coordinates {
-                                rect.min.x = min(rect.min.x, *x);
-                                rect.min.y = min(rect.min.y, *y);
-                                rect.max.x = max(rect.max.x, *x);
-                                rect.max.y = max(rect.max.y, *y);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            None => {}
-        }
-        rect
+impl Rect {
+    pub fn around(points: impl IntoIterator<Item = Point>) -> Option<Self> {
+        points
+            .into_iter()
+            .map(|point| Self {
+                min: point,
+                max: point,
+            })
+            .reduce(|a, b| Self {
+                min: Point::new(min(a.min.x, b.min.x), min(a.min.y, b.min.y)),
+                max: Point::new(max(a.max.x, b.max.x), max(a.max.y, b.max.y)),
+            })
     }
 }

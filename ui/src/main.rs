@@ -4,6 +4,7 @@ mod bottombar;
 mod cell_view;
 mod colors;
 mod drc;
+mod expanded;
 mod grid;
 mod labels;
 mod layers;
@@ -39,6 +40,8 @@ use crate::placement::PlacementPreview;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
 use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
+
+const DEFAULT_PATH: &str = "testdata/stdcells.gds";
 
 struct Root {
     toolbar: Entity<Toolbar>,
@@ -95,7 +98,9 @@ impl Render for Root {
 }
 
 fn main() {
-    let path = PathBuf::from("testdata/stdcells.gds");
+    let path = std::env::args_os()
+        .nth(1)
+        .map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from);
     let lib = read_file(&path).unwrap();
 
     application()

@@ -53,6 +53,7 @@ fn kind(record: &Record) -> (RecordKind, DataTypeKind) {
         Record::BOUNDARY => (R::BOUNDARY, D::NODATA),
         Record::PATH => (R::PATH, D::NODATA),
         Record::SREF => (R::SREF, D::NODATA),
+        Record::AREF => (R::AREF, D::NODATA),
         Record::TEXT => (R::TEXT, D::NODATA),
         Record::LAYER(_) => (R::LAYER, D::INT2),
         Record::DATATYPE(_) => (R::DATATYPE, D::INT2),
@@ -60,12 +61,16 @@ fn kind(record: &Record) -> (RecordKind, DataTypeKind) {
         Record::XY(_) => (R::XY, D::INT4),
         Record::ENDEL => (R::ENDEL, D::NODATA),
         Record::SNAME(_) => (R::SNAME, D::ASCIISTRING),
+        Record::COLROW(..) => (R::COLROW, D::INT2),
         Record::TEXTTYPE(_) => (R::TEXTTYPE, D::INT2),
         Record::PRESENTATION(_) => (R::PRESENTATION, D::BITARRAY),
         Record::STRING(_) => (R::STRING, D::ASCIISTRING),
         Record::STRANS(_) => (R::STRANS, D::BITARRAY),
         Record::MAG(_) => (R::MAG, D::REAL8),
+        Record::ANGLE(_) => (R::ANGLE, D::REAL8),
         Record::PATHTYPE(_) => (R::PATHTYPE, D::INT2),
+        Record::BGNEXTN(_) => (R::BGNEXTN, D::INT4),
+        Record::ENDEXTN(_) => (R::ENDEXTN, D::INT4),
         Record::PROPATTR(_) => (R::PROPATTR, D::INT2),
         Record::PROPVALUE(_) => (R::PROPVALUE, D::ASCIISTRING),
     }
@@ -79,7 +84,11 @@ fn write_payload(record: &Record, out: &mut Vec<u8>) {
         | Record::TEXTTYPE(v)
         | Record::PROPATTR(v) => out.extend(v.to_be_bytes()),
         Record::PRESENTATION(v) | Record::STRANS(v) => out.extend(v.to_be_bytes()),
-        Record::WIDTH(v) => out.extend(v.to_be_bytes()),
+        Record::WIDTH(v) | Record::BGNEXTN(v) | Record::ENDEXTN(v) => out.extend(v.to_be_bytes()),
+        Record::COLROW(columns, rows) => {
+            out.extend(columns.to_be_bytes());
+            out.extend(rows.to_be_bytes());
+        }
         Record::LIBNAME(s)
         | Record::STRNAME(s)
         | Record::SNAME(s)
@@ -89,7 +98,7 @@ fn write_payload(record: &Record, out: &mut Vec<u8>) {
             out.extend(encode_real8(*user_unit));
             out.extend(encode_real8(*db_unit));
         }
-        Record::MAG(m) => out.extend(encode_real8(*m)),
+        Record::MAG(v) | Record::ANGLE(v) => out.extend(encode_real8(*v)),
         Record::BGNLIB(a, b) | Record::BGNSTR(a, b) => {
             write_date(out, a);
             write_date(out, b);
@@ -107,6 +116,7 @@ fn write_payload(record: &Record, out: &mut Vec<u8>) {
         | Record::BOUNDARY
         | Record::PATH
         | Record::SREF
+        | Record::AREF
         | Record::TEXT => {}
     }
 }

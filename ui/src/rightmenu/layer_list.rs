@@ -25,7 +25,7 @@ impl LayerList {
     }
 
     fn header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let visible = self.cell_view.read(cx).all_layers_visible(cx);
+        let visible = self.cell_view.read(cx).all_layers_visible();
         let cell_view = self.cell_view.clone();
 
         div()
@@ -164,7 +164,7 @@ fn swatch(layer: i16) -> Div {
 
 impl Render for LayerList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let layers = self.cell_view.read(cx).get_cell(cx).layers();
+        let layers = self.cell_view.read(cx).expanded_cell().layers();
 
         div()
             .size_full()
