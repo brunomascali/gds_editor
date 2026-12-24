@@ -24,7 +24,7 @@ pub use boolean::{BooleanOperation, combine};
 pub use cell::Cell;
 pub use drc::{EdgeRelation, Relation, RelationScanner, Rule, RuleFile, Scan, Sides, Wide};
 pub use edge::{Direction, Edge, Orientation};
-pub use edit::Replacement;
+pub use edit::{Replacement, Turn};
 pub use element::{Array, Boundary, Element, Path, Property, SRef, Text};
 pub use library::{Library, Rect};
 pub use path_type::PathType;

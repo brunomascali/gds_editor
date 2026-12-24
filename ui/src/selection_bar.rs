@@ -1,19 +1,25 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
-use gds::Cell;
+use gds::{Cell, Turn};
 use gpui_kit::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
+    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     assets::IconName,
     component::{
-        Disableable, Sizable,
+        Disableable, Side, Sizable,
         button::{Button, ButtonVariants},
+        menu::{DropdownMenu, PopupMenuItem},
     },
     div,
     prelude::FluentBuilder,
     px, rgb,
 };
 
-use crate::{cell_view::CellView, colors};
+use crate::{cell_view::CellView, colors, layers, rightmenu::layer_list::swatch, toolbar::divider};
+
+const LAYER_MENU_HEIGHT_PX: f32 = 360.;
 
 pub struct SelectionBar {
     cell_view: Entity<CellView>,
@@ -51,7 +57,6 @@ impl SelectionBar {
     fn button(
         &self,
         id: &'static str,
-        label: &'static str,
         icon: IconName,
         tooltip: &'static str,
         action: fn(&mut CellView, &mut Context<CellView>),
@@ -61,12 +66,60 @@ impl SelectionBar {
             .ghost()
             .small()
             .icon(icon)
-            .label(label)
             .tooltip(tooltip)
             .on_click(move |_, window, cx| {
                 cell_view.update(cx, |view, cx| {
                     view.focus(window, cx);
                     action(view, cx);
+                })
+            })
+    }
+}
+
+impl SelectionBar {
+    fn layer_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let cell_view = self.cell_view.read(cx);
+        let current = cell_view.selected_layers(cx);
+        let options: BTreeSet<i16> = layers::known()
+            .chain(cell_view.expanded_cell().layers())
+            .collect();
+        let locked = cell_view.is_locked();
+        let cell_view = self.cell_view.clone();
+
+        Button::new("change-layer")
+            .ghost()
+            .small()
+            .icon(IconName::Layers)
+            .label("Layer")
+            .dropdown_caret(true)
+            .tooltip("Move the selection to another layer")
+            .disabled(locked)
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu
+                    .check_side(Side::Right)
+                    .scrollable(true)
+                    .max_h(px(LAYER_MENU_HEIGHT_PX));
+                options.iter().fold(menu, |menu, &layer| {
+                    let cell_view = cell_view.clone();
+                    let row = move |_: &mut Window, _: &mut App| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(swatch(layer))
+                            .child(layers::name(layer))
+                    };
+                    menu.item(
+                        PopupMenuItem::element(row)
+                            .accessibility_label(layers::name(layer))
+                            .checked(current.contains(&layer))
+                            .on_click(move |_, window, cx| {
+                                cell_view.update(cx, |view, cx| {
+                                    view.focus(window, cx);
+                                    view.move_selection_to_layer(layer, cx);
+                                })
+                            }),
+                    )
                 })
             })
     }
@@ -101,17 +154,45 @@ impl Render for SelectionBar {
                         .child(
                             self.button(
                                 "copy-selection",
-                                "Copy",
                                 IconName::Copy,
                                 "Copy the selection, then click where it goes (Esc cancels)",
                                 |view, cx| view.copy_selection(cx),
+                            )
+                            .label("Copy")
+                            .disabled(locked),
+                        )
+                        .child(divider())
+                        .child(
+                            self.button(
+                                "rotate-selection",
+                                IconName::RotateCw,
+                                "Rotate 90° clockwise",
+                                |view, cx| view.turn_selection(Turn::Clockwise, cx),
                             )
                             .disabled(locked),
                         )
                         .child(
                             self.button(
+                                "mirror-left-right",
+                                IconName::FlipHorizontal2,
+                                "Mirror left to right",
+                                |view, cx| view.turn_selection(Turn::LeftToRight, cx),
+                            )
+                            .disabled(locked),
+                        )
+                        .child(
+                            self.button(
+                                "mirror-top-bottom",
+                                IconName::FlipVertical2,
+                                "Mirror top to bottom",
+                                |view, cx| view.turn_selection(Turn::TopToBottom, cx),
+                            )
+                            .disabled(locked),
+                        )
+                        .child(divider())
+                        .child(
+                            self.button(
                                 "merge-selection",
-                                "Merge",
                                 IconName::SquaresUnite,
                                 if self.can_merge {
                                     "Join the selected polygons that touch on the same layer"
@@ -120,7 +201,19 @@ impl Render for SelectionBar {
                                 },
                                 |view, cx| view.merge_selection(cx),
                             )
+                            .label("Merge")
                             .disabled(locked || !self.can_merge),
+                        )
+                        .child(self.layer_button(cx))
+                        .child(divider())
+                        .child(
+                            self.button(
+                                "delete-selection",
+                                IconName::Trash,
+                                "Delete the selection (Del)",
+                                |view, cx| view.delete_polygon(cx),
+                            )
+                            .disabled(locked),
                         ),
                 )
             })

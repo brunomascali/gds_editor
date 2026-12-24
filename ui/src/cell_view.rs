@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use gds::{Library, Rect, Replacement};
+use gds::{Library, Rect, Replacement, Turn};
 use gpui_kit::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
     HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -526,6 +526,32 @@ impl CellView {
         }
         let selected = self.selected.clone();
         self.replace_shapes(cx, |cell| cell.merge_boundaries(selected));
+    }
+
+    pub fn turn_selection(&mut self, turn: Turn, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
+        let selected = self.selected.clone();
+        let step = grid::snap_step(self.db_unit(cx)) as i32;
+        self.replace_shapes(cx, |cell| cell.turn(selected, turn, step));
+    }
+
+    pub fn move_selection_to_layer(&mut self, layer: i16, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
+        self.hidden_layers.remove(&layer);
+        let selected = self.selected.clone();
+        self.replace_shapes(cx, |cell| cell.change_layer(selected, layer));
+        cx.notify();
+    }
+
+    pub fn selected_layers(&self, cx: &App) -> BTreeSet<i16> {
+        self.selected_boundaries(cx)
+            .iter()
+            .map(|boundary| boundary.layer)
+            .collect()
     }
 
     fn replace_shapes(

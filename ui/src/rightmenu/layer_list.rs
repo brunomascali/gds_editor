@@ -137,7 +137,7 @@ fn shown_on_hover(group: &SharedString, always: bool) -> Div {
     })
 }
 
-fn swatch(layer: i16) -> Div {
+pub fn swatch(layer: i16) -> Div {
     let style = layers::style(layer);
     let outline = colors::layer_outline_color(layer, false);
 

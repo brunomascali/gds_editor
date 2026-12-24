@@ -17,7 +17,11 @@ icon_assets!(
         Trash,
         Save,
         Highlighter,
-        Copy
+        Copy,
+        RotateCw,
+        FlipHorizontal2,
+        FlipVertical2,
+        Layers
     ]
 );
 
@@ -62,6 +66,10 @@ mod tests {
             IconName::EyeOff,
             IconName::Highlighter,
             IconName::Copy,
+            IconName::RotateCw,
+            IconName::FlipHorizontal2,
+            IconName::FlipVertical2,
+            IconName::Layers,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");

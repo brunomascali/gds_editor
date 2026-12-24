@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{BooleanOperation, Boundary, Cell, Element, Rect, combine};
+use crate::{BooleanOperation, Boundary, Cell, Element, Point, Rect, combine};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Replacement {
@@ -9,7 +9,103 @@ pub struct Replacement {
     pub added: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Clockwise,
+    LeftToRight,
+    TopToBottom,
+}
+
+impl Turn {
+    fn around(self, points: &[Point], step: i32) -> Option<impl Fn(Point) -> Option<Point>> {
+        let Rect { min, max } = Rect::around(points.iter().copied())?;
+        let on_grid = points.iter().all(|p| p.x % step == 0 && p.y % step == 0);
+        let step = i64::from(if on_grid { step } else { 1 });
+        let (x, y) = (
+            i64::from(min.x) + i64::from(max.x),
+            i64::from(min.y) + i64::from(max.y),
+        );
+        let is_wide = i64::from(max.x) - i64::from(min.x) > i64::from(max.y) - i64::from(min.y);
+        let half = |twice: i64| {
+            if is_wide {
+                twice.div_euclid(2 * step) * step
+            } else {
+                -(-twice).div_euclid(2 * step) * step
+            }
+        };
+        let offset = match self {
+            Self::Clockwise => (half(x - y), half(x + y)),
+            Self::LeftToRight => (x, 0),
+            Self::TopToBottom => (0, y),
+        };
+        Some(move |p: Point| {
+            let (x, y) = (i64::from(p.x), i64::from(p.y));
+            let (x, y) = match self {
+                Self::Clockwise => (y, -x),
+                Self::LeftToRight => (-x, y),
+                Self::TopToBottom => (x, -y),
+            };
+            Some(Point::new(
+                (x + offset.0).try_into().ok()?,
+                (y + offset.1).try_into().ok()?,
+            ))
+        })
+    }
+}
+
 impl Cell {
+    pub fn turn(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+        turn: Turn,
+        step: i32,
+    ) -> Option<Replacement> {
+        let (indices, mut boundaries) = self.boundaries_of(indices);
+        let points: Vec<Point> = boundaries
+            .iter()
+            .flat_map(|boundary| boundary.coordinates.iter().copied())
+            .collect();
+        let turned = turn.around(&points, step)?;
+        for boundary in &mut boundaries {
+            for point in &mut boundary.coordinates {
+                *point = turned(*point)?;
+            }
+        }
+        Some(self.replace(indices, boundaries))
+    }
+
+    pub fn change_layer(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+        layer: i16,
+    ) -> Option<Replacement> {
+        let (indices, boundaries): (Vec<usize>, Vec<Boundary>) = {
+            let (indices, boundaries) = self.boundaries_of(indices);
+            indices
+                .into_iter()
+                .zip(boundaries)
+                .filter(|(_, boundary)| boundary.layer != layer)
+                .map(|(index, boundary)| (index, Boundary { layer, ..boundary }))
+                .unzip()
+        };
+        (!indices.is_empty()).then(|| self.replace(indices, boundaries))
+    }
+
+    fn boundaries_of(
+        &self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> (Vec<usize>, Vec<Boundary>) {
+        let mut indices: Vec<usize> = indices.into_iter().collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .filter_map(|index| match self.elements.get(index)? {
+                Element::Boundary(boundary) => Some((index, boundary.clone())),
+                _ => None,
+            })
+            .unzip()
+    }
+
     pub fn add_boundary(&mut self, boundary: Boundary) -> Replacement {
         self.replace(vec![], vec![boundary])
     }
@@ -186,7 +282,6 @@ pub(crate) fn combined<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Point;
 
     const LAYER: i16 = 11;
 
@@ -292,6 +387,81 @@ mod tests {
         assert!(!before.can_merge([0]));
         assert_eq!(after.merge_boundaries(0..4), None);
         assert_eq!(after, before);
+    }
+
+    fn turned(cell: &Cell, turns: &[Turn], step: i32) -> Vec<Rect> {
+        let mut cell = cell.clone();
+        for &turn in turns {
+            cell.turn(0..cell.elements.len(), turn, step).unwrap();
+        }
+        (0..cell.elements.len())
+            .map(|i| cell.shapes([i]).remove(0).bounds)
+            .collect()
+    }
+
+    fn bounds(x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
+        Rect {
+            min: Point::new(x0, y0),
+            max: Point::new(x1, y1),
+        }
+    }
+
+    #[test]
+    fn mirroring_swaps_the_sides_of_the_selection() {
+        let cell = cell([rect(LAYER, 0, 0, 10, 10), rect(12, 10, 0, 40, 20)]);
+        assert_eq!(
+            turned(&cell, &[Turn::LeftToRight], 5),
+            [bounds(30, 0, 40, 10), bounds(0, 0, 30, 20)]
+        );
+        assert_eq!(
+            turned(&cell, &[Turn::TopToBottom], 5),
+            [bounds(0, 10, 10, 20), bounds(10, 0, 40, 20)]
+        );
+    }
+
+    #[test]
+    fn rotating_turns_clockwise_around_the_middle() {
+        let cell = cell([rect(LAYER, 0, 0, 10, 10), rect(12, 10, 0, 40, 20)]);
+        assert_eq!(
+            turned(&cell, &[Turn::Clockwise], 5),
+            [bounds(10, 20, 20, 30), bounds(10, -10, 30, 20)]
+        );
+    }
+
+    #[test]
+    fn rotating_stays_on_the_grid_and_comes_back_after_four_turns() {
+        for (width, height) in [(125, 50), (50, 125), (75, 75), (100, 50), (111, 40)] {
+            let cell = cell([rect(LAYER, -25, 50, width - 25, height + 50)]);
+            let once = turned(&cell, &[Turn::Clockwise], 25);
+            if width % 25 == 0 {
+                assert_eq!((once[0].min.x % 25, once[0].min.y % 25), (0, 0));
+            }
+            assert_eq!(
+                turned(&cell, &[Turn::Clockwise; 4], 25),
+                turned(&cell, &[], 25)
+            );
+        }
+    }
+
+    #[test]
+    fn turning_can_be_undone_and_needs_a_polygon() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10), rect(12, 10, 0, 40, 20)]);
+        let mut after = before.clone();
+        let replacement = after.turn([1], Turn::Clockwise, 5).unwrap();
+        assert_eq!(areas(&after, LAYER), [100]);
+        assert_restores(&before, after, replacement);
+        assert_eq!(before.clone().turn([], Turn::Clockwise, 5), None);
+    }
+
+    #[test]
+    fn changing_the_layer_leaves_shapes_already_there_alone() {
+        let before = cell([rect(LAYER, 0, 0, 10, 10), rect(12, 10, 0, 40, 20)]);
+        let mut after = before.clone();
+        let replacement = after.change_layer(0..2, 12).unwrap();
+        assert_eq!(replacement.indices, [0]);
+        assert_eq!(areas(&after, 12), [100, 600]);
+        assert_eq!(after.change_layer(0..2, 12), None);
+        assert_restores(&before, after, replacement);
     }
 
     #[test]

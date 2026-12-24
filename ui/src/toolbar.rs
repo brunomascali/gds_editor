@@ -171,7 +171,7 @@ fn toolbar_button(id: &'static str, label: &'static str, icon: IconName) -> Butt
     Button::new(id).ghost().icon(icon).label(label)
 }
 
-fn divider() -> impl IntoElement {
+pub fn divider() -> impl IntoElement {
     div()
         .flex_shrink_0()
         .w(px(1.))

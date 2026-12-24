@@ -10,6 +10,10 @@ pub enum LayerStyle {
     Cut,
 }
 
+pub fn known() -> impl Iterator<Item = i16> {
+    (1..=29).filter(|&layer| freepdk45(layer).is_some())
+}
+
 pub fn name(layer: i16) -> String {
     match freepdk45(layer) {
         Some((name, _)) => name.to_string(),
