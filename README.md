@@ -2,7 +2,7 @@
 
 A GDSII layout editor with design rule checking, written in Rust with [gpui](https://crates.io/crates/gpui-kit).
 
-![The editor showing an AND gate with two polygons selected](docs/screenshot.png)
+![The editor showing an AND gate with its output net highlighted](docs/screenshot.png)
 
 ## Usage
 
@@ -21,7 +21,10 @@ The GPU is used when there is one, including on WSL.
 
 ## Features
 
-- **Edit:** move, draw, merge and erase polygons, or drag an edge to resize. Everything snaps to a 2.5 nm grid.
+- **Edit:** move, draw, merge and erase polygons, drag an edge to resize, or type an exact position and size. Everything snaps to a 2.5 nm grid.
+- **Labels:** add, move and rename them.
+- **Nets:** click a wire with the Net tool to light up everything connected to it, through contacts and vias. Click again for the wire below.
+- **Transistors:** every place where poly crosses active is listed with its type, width and length. Click one to zoom to it, and hover it to see its nets.
 - **Change a selection:** copy, rotate, mirror, merge, delete or change its layer from the bar that shows up.
 - **Measure:** the ruler snaps to polygon edges.
 - **Design rules:** run every check, or see violations live while you edit. Click a violation to zoom to it, and hover a rule to read what it means.
@@ -33,7 +36,9 @@ The GPU is used when there is one, including on WSL.
 | Action | Input |
 | --- | --- |
 | Open / save / save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
-| Undo | `Ctrl+Z` |
+| Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| Copy / paste | `Ctrl+C` / `Ctrl+V` |
+| Rename a label | double-click |
 | Select / add to selection | click / `Shift`+click |
 | Select an area | drag with the Select tool |
 | Delete selection | `Del` |
@@ -76,9 +81,23 @@ A derived layer combines two others with `and`, `or`, `not` or `xor`. The rule t
 
 Set the limit with `min` or `max` (`space` only takes `min`), in `nm` or `um`.
 
+Two more sections tell the editor how to find nets and transistors:
+
+```toml
+[connections]
+contact = ["source_drain", "poly", "metal1"]
+via1 = ["metal1", "metal2"]
+
+[transistors]
+channel = "gate"
+gate = "poly"
+source_drain = "source_drain"
+pmos_inside = "nwell"
+```
+
 ## Project
 
-- `gds/`: reads and writes GDSII, edits polygons and checks the rules.
+- `gds/`: reads and writes GDSII, edits polygons, checks the rules and finds the nets.
 - `ui/`: the editor.
 
 Run the tests with `cargo test`.
