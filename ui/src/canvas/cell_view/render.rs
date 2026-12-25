@@ -11,6 +11,7 @@ use crate::{
     rendering::{
         grid, labels,
         painter::{self, Overlay},
+        scale_bar,
         viewport::Viewport,
     },
 };
@@ -141,7 +142,11 @@ impl Render for CellView {
                     "f" => this.fit_to_screen(cx),
                     "v" => this.toggle_violations(cx),
                     "escape" => this.cancel_placement(cx),
-                    c => println!("key: {}", c),
+                    key => match Tool::for_key(key).filter(|_| !modifiers.modified()) {
+                        Some(tool) if tool.edits() && this.is_locked() => {}
+                        Some(tool) => this.set_tool(tool, cx),
+                        None => println!("key: {key}"),
+                    },
                 }
             }))
             .child(
@@ -174,6 +179,7 @@ impl Render for CellView {
                         *label_areas.borrow_mut() =
                             labels::paint(window, cx, bounds, &vp, &cell.elements, &overlay);
                         ruler::paint(window, cx, bounds, &vp, &rulers, db_unit);
+                        scale_bar::paint(window, cx, bounds, &vp, db_unit);
                     },
                 )
                 .size_full(),

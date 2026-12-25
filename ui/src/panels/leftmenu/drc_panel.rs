@@ -2,13 +2,13 @@ use std::{collections::HashSet, time::Duration};
 
 use gds::EdgeRelation;
 use gpui_kit::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    App, AppContext, Context, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     component::{
         ActiveTheme, Icon, Sizable,
+        checkbox::Checkbox,
         list::ListItem,
-        switch::Switch,
         tooltip::Tooltip,
         tree::{TreeEntry, TreeEvent, TreeItem, TreeState, tree},
     },
@@ -63,7 +63,7 @@ impl DrcPanel {
         }
     }
 
-    fn switch_row(
+    fn checkbox_row(
         &self,
         id: &'static str,
         label: &'static str,
@@ -78,13 +78,12 @@ impl DrcPanel {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .text_color(rgb(colors::SELECTION))
-            .child(label)
             .child(
-                Switch::new(id)
+                Checkbox::new(id)
                     .small()
-                    .color(rgb(colors::ACCENT))
+                    .label(label)
+                    .text_size(px(13.))
+                    .cursor_pointer()
                     .checked(checked)
                     .on_change(move |on, _, cx| {
                         cell_view.update(cx, |view, cx| on_change(view, *on, cx))
@@ -306,17 +305,7 @@ impl Render for DrcPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cell_view = self.cell_view.read(cx);
         let status = cell_view.drc_status();
-        let color = match status {
-            DrcStatus::NotRun | DrcStatus::Running | DrcStatus::Outdated => {
-                cx.theme().muted_foreground
-            }
-            DrcStatus::Failed(_) => rgb(colors::DRC_FAILED).into(),
-            DrcStatus::Finished { .. } if status.violation_count() > 0 => {
-                rgb(colors::DRC_FAILED).into()
-            }
-            DrcStatus::Finished { .. } if status.has_skipped() => cx.theme().muted_foreground,
-            DrcStatus::Finished { .. } => rgb(colors::DRC_PASSED).into(),
-        };
+        let color = status_color(status, cx);
         let rows = self.cell_view.clone();
 
         div()
@@ -329,13 +318,13 @@ impl Render for DrcPanel {
                 div()
                     .flex_shrink_0()
                     .px_4()
-                    .child(self.switch_row(
+                    .child(self.checkbox_row(
                         "live-drc",
                         "Check while editing",
                         cell_view.is_live_drc(),
                         |view, live, cx| view.set_live_drc(live, cx),
                     ))
-                    .child(self.switch_row(
+                    .child(self.checkbox_row(
                         "show-violations",
                         "Show violations (V)",
                         cell_view.violations_visible(),
@@ -355,6 +344,18 @@ impl Render for DrcPanel {
                     tree_row(index, entry, &rows, cx).unwrap_or_else(|| ListItem::new(index))
                 },
             )))
+    }
+}
+
+pub fn status_color(status: &DrcStatus, cx: &App) -> Hsla {
+    match status {
+        DrcStatus::NotRun | DrcStatus::Running | DrcStatus::Outdated => cx.theme().muted_foreground,
+        DrcStatus::Failed(_) => rgb(colors::DRC_FAILED).into(),
+        DrcStatus::Finished { .. } if status.violation_count() > 0 => {
+            rgb(colors::DRC_FAILED).into()
+        }
+        DrcStatus::Finished { .. } if status.has_skipped() => cx.theme().muted_foreground,
+        DrcStatus::Finished { .. } => rgb(colors::DRC_PASSED).into(),
     }
 }
 
@@ -384,7 +385,7 @@ fn status_label(status: &DrcStatus) -> String {
     parts.join(" · ")
 }
 
-fn counted(count: usize, noun: &str) -> String {
+pub fn counted(count: usize, noun: &str) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} {noun}{plural}")
 }

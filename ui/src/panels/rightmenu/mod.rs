@@ -23,8 +23,8 @@ impl Render for RightMenu {
             .flex()
             .flex_col()
             .bg(rgb(colors::RIGHTMENU))
-            .child(div().flex_1().min_h_0().child(self.layer_list.clone()))
+            .child(self.layer_list.clone())
             .child(Separator::horizontal().color(rgb(colors::BORDER)))
-            .child(div().flex_1().min_h_0().child(self.transistor_list.clone()))
+            .child(self.transistor_list.clone())
     }
 }

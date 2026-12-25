@@ -11,10 +11,6 @@ const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 const VIOLATION_CONTEXT_MICRONS: f64 = 1.;
 
 impl CellView {
-    pub fn zoom_percent(&self) -> f32 {
-        self.viewport.get().map_or(100., |vp| vp.zoom_percent())
-    }
-
     pub fn move_around(&mut self, cx: &mut Context<Self>, event: &MouseMoveEvent) {
         let Some(mut vp) = self.viewport.get() else {
             return;

@@ -3,19 +3,24 @@ pub mod drc_panel;
 pub mod properties;
 
 use gpui_kit::{
-    Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
     assets::IconName,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
         separator::Separator,
     },
-    div, px, rgb,
+    div,
+    prelude::FluentBuilder,
+    px, rgb,
 };
 
 use crate::{
     canvas::cell_view::CellView,
-    panels::leftmenu::{cell_selector::CellSelector, drc_panel::DrcPanel, properties::Properties},
+    panels::{
+        leftmenu::{cell_selector::CellSelector, drc_panel::DrcPanel, properties::Properties},
+        section,
+    },
     theme::colors,
 };
 
@@ -24,6 +29,8 @@ pub struct LeftMenu {
     cell_selector: Entity<CellSelector>,
     properties: Entity<Properties>,
     drc_panel: Entity<DrcPanel>,
+    properties_open: bool,
+    drc_open: bool,
 }
 
 impl LeftMenu {
@@ -40,6 +47,8 @@ impl LeftMenu {
             cell_selector,
             properties,
             drc_panel,
+            properties_open: true,
+            drc_open: true,
         }
     }
 
@@ -66,23 +75,38 @@ impl Render for LeftMenu {
             .flex()
             .flex_col()
             .bg(rgb(colors::LEFTMENU))
-            .child(section_title("Cell"))
+            .child(section::header().child(section::title("Cell")))
             .child(self.cell_selector.clone())
             .child(divider())
-            .child(section_title("Properties"))
-            .child(self.properties.clone())
+            .child(section::header().child(section::collapsible_title(
+                "Properties",
+                self.properties_open,
+                cx.listener(|this, _, _, cx| {
+                    this.properties_open = !this.properties_open;
+                    cx.notify();
+                }),
+                cx,
+            )))
+            .when(self.properties_open, |menu| {
+                menu.child(self.properties.clone())
+            })
             .child(divider())
             .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pr_2()
-                    .child(section_title("DRC"))
+                section::header()
+                    .child(section::collapsible_title(
+                        "DRC",
+                        self.drc_open,
+                        cx.listener(|this, _, _, cx| {
+                            this.drc_open = !this.drc_open;
+                            cx.notify();
+                        }),
+                        cx,
+                    ))
                     .child(self.run_drc_button(cx)),
             )
-            .child(div().flex_1().min_h_0().child(self.drc_panel.clone()))
+            .when(self.drc_open, |menu| {
+                menu.child(div().flex_1().min_h_0().child(self.drc_panel.clone()))
+            })
     }
 }
 
@@ -93,15 +117,4 @@ fn divider() -> impl IntoElement {
         .pt(px(12.))
         .pb(px(4.))
         .child(Separator::horizontal().color(rgb(colors::BORDER)))
-}
-
-fn section_title(title: &'static str) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .px_4()
-        .py(px(8.))
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(colors::SELECTION))
-        .child(title)
 }

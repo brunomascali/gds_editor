@@ -1,7 +1,7 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use gpui_kit::{
-    AssetSource, Result, SharedString,
+    App, AssetSource, FontFeatures, Result, SharedString,
     assets::{Assets, icon_assets},
 };
 
@@ -27,6 +27,23 @@ icon_assets!(
         Waypoints
     ]
 );
+
+pub const FONT: &str = "Inter";
+const FONT_FILES: [&[u8]; 2] = [
+    include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+];
+
+pub fn load_fonts(cx: &App) {
+    let fonts = FONT_FILES.map(Cow::Borrowed).to_vec();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        eprintln!("Could not load the {FONT} font: {error}");
+    }
+}
+
+pub fn equal_width_digits() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
 
 pub struct AppAssets;
 

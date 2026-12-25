@@ -12,6 +12,22 @@ pub enum Tool {
 }
 
 impl Tool {
+    pub fn for_key(key: &str) -> Option<Self> {
+        match key {
+            "s" => Some(Self::Select),
+            "m" => Some(Self::Move),
+            "d" => Some(Self::Draw),
+            "l" => Some(Self::Label),
+            "r" => Some(Self::Ruler),
+            "n" => Some(Self::Net),
+            _ => None,
+        }
+    }
+
+    pub fn edits(self) -> bool {
+        matches!(self, Self::Move | Self::Draw | Self::Label)
+    }
+
     pub fn places_points(self) -> bool {
         matches!(self, Self::Draw | Self::Label | Self::Ruler | Self::Net)
     }
@@ -47,13 +63,13 @@ impl DrawMode {
     pub fn tooltip(self) -> &'static str {
         match self {
             Self::Draw => {
-                "Draw a rectangle on the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+                "Draw (D): add a rectangle to the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
             }
             Self::Merge => {
-                "Join a rectangle with the polygons it touches on the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+                "Merge (D): join a rectangle with the polygons it touches on the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
             }
             Self::Erase => {
-                "Cut a rectangle out of the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
+                "Erase (D): cut a rectangle out of the selected layer: click two opposite corners (Shift for a square, Esc cancels)"
             }
         }
     }

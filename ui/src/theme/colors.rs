@@ -4,7 +4,10 @@ use gpui_kit::{
     rgb, rgba,
 };
 
-use crate::theme::layers::{self, LayerStyle};
+use crate::theme::{
+    assets::FONT,
+    layers::{self, LayerStyle},
+};
 
 pub const BACKGROUND: u32 = 0x000000;
 pub const TOOLBAR: u32 = 0x0c0c0e;
@@ -26,6 +29,7 @@ const HOVER_ALPHA: u32 = 0x99;
 pub const DRC_PASSED: u32 = 0x4ade80;
 pub const DRC_FAILED: u32 = 0xf87171;
 const DIM_ALPHA: u32 = 0xb0;
+const LABEL_BACKING_ALPHA: u32 = 0xc0;
 const AREA_ALPHA: u32 = 0x1a;
 const ERASER_ALPHA: u32 = 0xb3;
 const VIOLATION: u32 = 0xff0000;
@@ -60,6 +64,8 @@ pub fn apply_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
         let color = |hex| rgb(hex).into();
+
+        theme.font_family = FONT.into();
 
         theme.background = color(BACKGROUND);
         theme.foreground = color(SELECTION);
@@ -152,6 +158,10 @@ pub fn violation_color() -> Rgba {
 
 pub fn violation_outline_color() -> Rgba {
     rgba((VIOLATION << 8) | 0xff)
+}
+
+pub fn label_backing_color() -> Rgba {
+    rgba(BACKGROUND << 8 | LABEL_BACKING_ALPHA)
 }
 
 pub fn dim_color() -> Rgba {

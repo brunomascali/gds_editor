@@ -36,6 +36,7 @@ The GPU is used when there is one, including on WSL.
 | Action | Input |
 | --- | --- |
 | Open / save / save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| Select / move / draw / label / ruler / net tool | `S` / `M` / `D` / `L` / `R` / `N` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Copy / paste | `Ctrl+C` / `Ctrl+V` |
 | Rename a label | double-click |
@@ -104,7 +105,7 @@ Run the tests with `cargo test`.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The sample layouts in `ui/testdata` have their own licenses:
+MIT, see [LICENSE](LICENSE). The [Inter](https://rsms.me/inter/) font in `ui/assets/fonts` is under the [SIL Open Font License](ui/assets/fonts/LICENSE.txt). The sample layouts in `ui/testdata` have their own licenses:
 
 - `AND2_X1.gds`, `TEST.gds` and `stdcells.gds` come from the Nangate Open Cell Library, under the [Nangate Open Cell Library License](ui/testdata/LICENSE.txt).
 - `heartbeat.gds` comes from [SiliconCompiler](https://github.com/siliconcompiler/siliconcompiler), under the [Apache License 2.0](ui/testdata/heartbeat.LICENSE.txt). The Nangate cells inside it are under the Nangate license above.

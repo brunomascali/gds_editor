@@ -2,28 +2,33 @@ use std::sync::Arc;
 
 use gds::{Netlist, Transistor, TransistorKind};
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    App, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
     component::{ActiveTheme, tooltip::Tooltip},
     div,
     prelude::FluentBuilder,
-    px, rgb, uniform_list,
+    px, relative, rgb, uniform_list,
 };
 
-use crate::{canvas::cell_view::CellView, theme::colors, units::format_microns};
+use crate::{canvas::cell_view::CellView, panels::section, theme::colors, units::format_microns};
 
 const ROW_HEIGHT_PX: f32 = 26.;
 const NAME_WIDTH_PX: f32 = 46.;
 const KIND_WIDTH_PX: f32 = 50.;
+const MIN_HEIGHT: f32 = 0.35;
 
 pub struct TransistorList {
     cell_view: Entity<CellView>,
+    open: bool,
 }
 
 impl TransistorList {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self { cell_view }
+        Self {
+            cell_view,
+            open: true,
+        }
     }
 }
 
@@ -98,7 +103,7 @@ fn count_text(netlist: &Netlist) -> String {
         of_kind.count()
     };
     format!(
-        "{} NMOS, {} PMOS",
+        "{} N, {} P",
         count(TransistorKind::Nmos),
         count(TransistorKind::Pmos)
     )
@@ -113,25 +118,22 @@ impl Render for TransistorList {
             .is_some_and(|netlist| !netlist.transistors.is_empty());
 
         let content = div()
-            .size_full()
+            .w_full()
             .flex()
             .flex_col()
             .text_size(px(13.))
             .text_color(rgb(colors::SELECTION))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .px_4()
-                    .py(px(8.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Transistors"),
-                    )
+                section::header()
+                    .child(section::collapsible_title(
+                        "Transistors",
+                        self.open,
+                        cx.listener(|this, _, _, cx| {
+                            this.open = !this.open;
+                            cx.notify();
+                        }),
+                        cx,
+                    ))
                     .when(found, |header| {
                         header.child(
                             div()
@@ -141,6 +143,9 @@ impl Render for TransistorList {
                         )
                     }),
             );
+        if !self.open {
+            return content;
+        }
         let Some(netlist) = netlist.filter(|_| found) else {
             return content.child(
                 div()
@@ -151,6 +156,8 @@ impl Render for TransistorList {
         };
         let cell_view = self.cell_view.clone();
         content
+            .flex_1()
+            .min_h(relative(MIN_HEIGHT))
             .child(
                 div()
                     .flex_shrink_0()
@@ -205,6 +212,6 @@ mod tests {
             nets_text(&netlist, &transistor),
             "Gate A1, between VDD and ZN"
         );
-        assert_eq!(count_text(&netlist), "0 NMOS, 1 PMOS");
+        assert_eq!(count_text(&netlist), "0 N, 1 P");
     }
 }

@@ -16,6 +16,7 @@ use crate::{
     canvas::cell_view::CellView,
     editing::tool::{DrawMode, Tool},
     files,
+    panels::menus,
     theme::colors,
 };
 
@@ -43,7 +44,8 @@ impl Toolbar {
         let cell_view = self.cell_view.clone();
         let active = self.cell_view.read(cx).tool() == tool;
 
-        toolbar_button(id, label, icon)
+        toolbar_button(id, icon)
+            .label(label)
             .when(active, |button| button.custom(active_style(cx)))
             .tooltip(tooltip)
             .selected(active)
@@ -85,7 +87,8 @@ impl Toolbar {
     fn save_button(&self) -> Button {
         let cell_view = self.cell_view.clone();
 
-        toolbar_button("save", "Save", IconName::Save)
+        toolbar_button("save", IconName::Save)
+            .accessibility_label("Save")
             .tooltip("Save the file (Ctrl+S)")
             .on_click(move |_, window, cx| files::save(&cell_view, window, cx))
     }
@@ -100,7 +103,8 @@ impl Toolbar {
     ) -> Button {
         let cell_view = self.cell_view.clone();
 
-        toolbar_button(id, label, icon)
+        toolbar_button(id, icon)
+            .accessibility_label(label)
             .tooltip(tooltip)
             .on_click(move |_, _, cx| cell_view.update(cx, |view, cx| action(view, cx)))
     }
@@ -115,8 +119,8 @@ fn active_style(cx: &App) -> ButtonCustomVariant {
         .active(accent)
 }
 
-fn toolbar_button(id: &'static str, label: &'static str, icon: IconName) -> Button {
-    Button::new(id).ghost().icon(icon).label(label)
+fn toolbar_button(id: &'static str, icon: IconName) -> Button {
+    Button::new(id).ghost().small().compact().icon(icon)
 }
 
 pub fn divider() -> impl IntoElement {
@@ -135,6 +139,89 @@ impl Render for Toolbar {
         let can_undo = cell_view.can_undo();
         let can_redo = cell_view.can_redo();
         let locked = cell_view.is_locked();
+        let title = menus::file_title(cell_view.path(), cell_view.is_modified());
+
+        let tools = KitToolbar::new("cell-toolbar")
+            .small()
+            .content(self.tool_button(
+                "tool-select",
+                "Select",
+                IconName::MousePointer2,
+                "Select (S): click a polygon or drag a box around several (Shift adds), then drag an edge to resize",
+                Tool::Select,
+                cx,
+            ))
+            .content(
+                self.tool_button(
+                    "tool-move",
+                    "Move",
+                    IconName::Move,
+                    "Move (M): click polygons to pick them up, click again to place them (Esc cancels)",
+                    Tool::Move,
+                    cx,
+                )
+                .disabled(locked),
+            )
+            .content(self.draw_button(cx).disabled(locked))
+            .content(
+                self.tool_button(
+                    "tool-label",
+                    "Label",
+                    IconName::Type,
+                    "Label (L): click where a new label goes, or click a label to rename it (Enter confirms, Esc cancels)",
+                    Tool::Label,
+                    cx,
+                )
+                .disabled(locked),
+            )
+            .content(self.tool_button(
+                "tool-ruler",
+                "Ruler",
+                IconName::Ruler,
+                "Ruler (R): measure between two clicks (Shift for a straight line, Esc removes all rulers)",
+                Tool::Ruler,
+                cx,
+            ))
+            .content(self.tool_button(
+                "tool-net",
+                "Net",
+                IconName::Waypoints,
+                "Net (N): click a wire to light up everything connected to it (click again for the one below, Esc clears)",
+                Tool::Net,
+                cx,
+            ))
+            .content(divider())
+            .content(
+                self.action_button(
+                    "undo",
+                    "Undo",
+                    IconName::Undo2,
+                    "Undo the last edit or measurement (Ctrl+Z)",
+                    |view, cx| view.undo(cx),
+                )
+                .disabled(!can_undo),
+            )
+            .content(
+                self.action_button(
+                    "redo",
+                    "Redo",
+                    IconName::Redo2,
+                    "Redo what was undone (Ctrl+Shift+Z)",
+                    |view, cx| view.redo(cx),
+                )
+                .disabled(!can_redo),
+            )
+            .content(
+                self.action_button(
+                    "delete",
+                    "Delete",
+                    IconName::Trash,
+                    "Delete the selection (Del)",
+                    |view, cx| view.delete_polygon(cx),
+                )
+                .disabled(!has_selection || locked),
+            )
+            .content(self.save_button());
 
         div()
             .bg(rgb(colors::TOOLBAR))
@@ -145,84 +232,23 @@ impl Render for Toolbar {
             .w_full()
             .flex()
             .items_center()
+            .gap(px(2.))
             .px(px(8.))
+            .child(menus::file_menu(&self.cell_view))
+            .child(menus::about_button())
+            .child(divider())
+            .child(tools)
             .child(
-                KitToolbar::new("cell-toolbar")
-                    .small()
-                    .child(self.tool_button(
-                        "tool-select",
-                        "Select",
-                        IconName::MousePointer2,
-                        "Click a polygon or drag a box around several (Shift adds), then drag an edge to resize",
-                        Tool::Select,
-                        cx,
-                    ))
-                    .child(self.tool_button(
-                        "tool-move",
-                        "Move",
-                        IconName::Move,
-                        "Move polygons: click to pick up, click to place (Esc cancels)",
-                        Tool::Move,
-                        cx,
-                    ).disabled(locked))
-                    .child(self.draw_button(cx).disabled(locked))
-                    .child(self.tool_button(
-                        "tool-label",
-                        "Label",
-                        IconName::Type,
-                        "Click where a new label goes, or click a label to rename it (Enter confirms, Esc cancels)",
-                        Tool::Label,
-                        cx,
-                    ).disabled(locked))
-                    .child(self.tool_button(
-                        "tool-ruler",
-                        "Ruler",
-                        IconName::Ruler,
-                        "Measure between two clicks (Shift for a straight line, Esc removes all rulers)",
-                        Tool::Ruler,
-                        cx,
-                    ))
-                    .child(self.tool_button(
-                        "tool-net",
-                        "Net",
-                        IconName::Waypoints,
-                        "Click a wire to light up everything connected to it (click again for the one below, Esc clears)",
-                        Tool::Net,
-                        cx,
-                    ))
-                    .content(divider())
-                    .child(
-                        self.action_button(
-                            "undo",
-                            "Undo",
-                            IconName::Undo2,
-                            "Undo the last edit or measurement (Ctrl+Z)",
-                            |view, cx| view.undo(cx),
-                        )
-                        .disabled(!can_undo),
-                    )
-                    .child(
-                        self.action_button(
-                            "redo",
-                            "Redo",
-                            IconName::Redo2,
-                            "Repeat what was undone (Ctrl+Shift+Z)",
-                            |view, cx| view.redo(cx),
-                        )
-                        .disabled(!can_redo),
-                    )
-                    .child(
-                        self.action_button(
-                            "delete",
-                            "Delete",
-                            IconName::Trash,
-                            "Delete the selection (Del)",
-                            |view, cx| view.delete_polygon(cx),
-                        )
-                        .disabled(!has_selection || locked),
-                    )
-                    .content(divider())
-                    .child(self.save_button()),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl_4()
+                    .pr_2()
+                    .truncate()
+                    .text_right()
+                    .text_size(px(12.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(title),
             )
     }
 }

@@ -17,7 +17,6 @@ use crate::{
         leftmenu::{
             LeftMenu, cell_selector::CellSelector, drc_panel::DrcPanel, properties::Properties,
         },
-        menubar::{self, MenuBar},
         rightmenu::{RightMenu, layer_list::LayerList, transistor_list::TransistorList},
         toolbar::{self, Toolbar},
     },
@@ -25,7 +24,6 @@ use crate::{
 };
 
 pub struct Editor {
-    menu_bar: Entity<MenuBar>,
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
     placement_preview: Entity<PlacementPreview>,
@@ -47,7 +45,6 @@ impl Editor {
 
         let cell_view = cx.new(|cx| CellView::new(library.clone(), path, cx));
         cell_view.update(cx, |view, cx| view.focus(window, cx));
-        let menu_bar = cx.new(|cx| MenuBar::new(cell_view.clone(), cx));
 
         let placement_preview = cx.new(|cx| PlacementPreview::new(cell_view.clone(), cx));
         let selection_bar = cx.new(|cx| SelectionBar::new(cell_view.clone(), cx));
@@ -69,7 +66,6 @@ impl Editor {
             transistor_list,
         });
         Self {
-            menu_bar,
             toolbar,
             cell_view,
             placement_preview,
@@ -84,10 +80,6 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let menu_bar_style = StyleRefinement::default()
-            .w_full()
-            .h(px(menubar::HEIGHT_PX))
-            .flex_shrink_0();
         let command = |command: fn(&Entity<CellView>, &mut Window, &mut App)| {
             let cell_view = self.cell_view.clone();
             move |window: &mut Window, cx: &mut App| command(&cell_view, window, cx)
@@ -112,7 +104,6 @@ impl Render for Editor {
             .on_action(move |_: &files::Open, window, cx| open(window, cx))
             .on_action(move |_: &files::Save, window, cx| save(window, cx))
             .on_action(move |_: &files::SaveAs, window, cx| save_as(window, cx))
-            .child(self.menu_bar.clone().cached(menu_bar_style))
             .child(self.toolbar.clone().cached(toolbar_style))
             .child(
                 div().flex_1().min_h_0().child(

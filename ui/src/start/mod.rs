@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use crate::{
     files::{self, OnOpen, recent},
-    panels::menubar,
+    panels::menus,
     start::backdrop::Backdrop,
     theme::colors,
 };
@@ -194,13 +194,13 @@ impl Render for StartScreen {
                                 div()
                                     .text_size(px(30.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(menubar::APP_NAME),
+                                    .child(menus::APP_NAME),
                             )
                             .child(
                                 div()
                                     .text_size(px(14.))
                                     .text_color(muted)
-                                    .child(menubar::APP_DESCRIPTION),
+                                    .child(menus::APP_DESCRIPTION),
                             ),
                     )
                     .child(

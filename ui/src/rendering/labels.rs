@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gds::{Element, Text, Transform};
 use gpui_kit::{
     App, BorderStyle, Bounds, Hsla, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window,
-    outline, point, px, rgb, size,
+    fill, outline, point, px, rgb, size,
 };
 
 use crate::{
@@ -13,9 +13,11 @@ use crate::{
 
 const SIZE_PX: f32 = 12.0;
 const MIN_DRAWN_SIZE_PX: f32 = 4.0;
+const MIN_BACKED_SIZE_PX: f32 = 24.0;
 const OFF_SCREEN_MARGIN_PX: f32 = 200.0;
 const SHADOW_OFFSET_PX: f32 = 1.0;
 const FRAME_MARGIN_PX: f32 = 3.0;
+const BACKING_RADIUS_PX: f32 = 2.0;
 const CENTERED: u16 = 0b0101;
 
 pub struct Label {
@@ -23,6 +25,7 @@ pub struct Label {
     pub anchor: (f32, f32),
     pub text: String,
     pub color: Hsla,
+    pub has_backing: bool,
 }
 
 pub fn new_label(cell: &gds::Cell, layer: i16, text: String, position: gds::Point) -> Text {
@@ -44,12 +47,13 @@ pub fn new_label(cell: &gds::Cell, layer: i16, text: String, position: gds::Poin
 }
 
 impl Label {
-    fn new(text: &Text, position: Point<Pixels>, color: Hsla) -> Self {
+    fn new(text: &Text, position: Point<Pixels>, color: Hsla, has_backing: bool) -> Self {
         Self {
             position,
             anchor: text.anchor(),
             text: text.text.replace(['\r', '\n'], " "),
             color,
+            has_backing,
         }
     }
 }
@@ -74,7 +78,8 @@ pub fn paint(
         if is_left_out || overlay.lifted.contains(&index) {
             continue;
         }
-        if is_too_small(text.transform.magnification, overlay.user_unit, vp.scale) {
+        let drawn_size = drawn_size(text.transform.magnification, overlay.user_unit, vp.scale);
+        if drawn_size < MIN_DRAWN_SIZE_PX {
             continue;
         }
         let position = vp.cell_to_screen(text.position);
@@ -86,7 +91,12 @@ pub fn paint(
         } else {
             rgb(colors::SELECTION)
         };
-        let label = Label::new(text, position, color.into());
+        let label = Label::new(
+            text,
+            position,
+            color.into(),
+            drawn_size >= MIN_BACKED_SIZE_PX,
+        );
         let Some(area) = paint_label(window, cx, bounds, label) else {
             continue;
         };
@@ -110,7 +120,7 @@ pub fn paint_moving(
 ) {
     let color = rgb(colors::SELECTION).into();
     for text in texts {
-        let label = Label::new(text, vp.cell_to_screen(text.position), color);
+        let label = Label::new(text, vp.cell_to_screen(text.position), color, true);
         if let Some(area) = paint_label(window, cx, bounds, label) {
             paint_frame(window, area.dilate(px(FRAME_MARGIN_PX)), color);
         }
@@ -149,6 +159,7 @@ pub fn paint_label(
         anchor,
         text,
         color,
+        has_backing,
     } = label;
     let height = px(SIZE_PX);
     let content: SharedString = text.into();
@@ -176,9 +187,18 @@ pub fn paint_label(
         return None;
     }
 
-    let shadow = shape(rgb(colors::BACKGROUND).into(), window);
-    let shadow_origin = area.origin + point(px(SHADOW_OFFSET_PX), px(SHADOW_OFFSET_PX));
-    for (line, origin) in [(shadow, shadow_origin), (label, area.origin)] {
+    let mut lines = vec![(label, area.origin)];
+    if has_backing {
+        let backing = area.dilate(px(FRAME_MARGIN_PX));
+        window.paint_quad(
+            fill(backing, colors::label_backing_color()).corner_radii(px(BACKING_RADIUS_PX)),
+        );
+    } else {
+        let offset = point(px(SHADOW_OFFSET_PX), px(SHADOW_OFFSET_PX));
+        let shadow = shape(rgb(colors::BACKGROUND).into(), window);
+        lines.insert(0, (shadow, area.origin + offset));
+    }
+    for (line, origin) in lines {
         if let Err(error) = line.paint(origin, height, TextAlign::Left, None, window, cx) {
             eprintln!("Error painting label {content}: {error}");
         }
@@ -186,10 +206,12 @@ pub fn paint_label(
     Some(area)
 }
 
-fn is_too_small(magnification: f64, user_unit: f64, scale: f32) -> bool {
-    magnification > 0.0
-        && user_unit > 0.0
-        && ((magnification / user_unit) as f32 * scale) < MIN_DRAWN_SIZE_PX
+fn drawn_size(magnification: f64, user_unit: f64, scale: f32) -> f32 {
+    if magnification > 0.0 && user_unit > 0.0 {
+        (magnification / user_unit) as f32 * scale
+    } else {
+        f32::INFINITY
+    }
 }
 
 fn label_origin(
@@ -217,9 +239,9 @@ mod tests {
 
     #[test]
     fn labels_disappear_when_zoomed_far_out() {
-        assert!(!is_too_small(0.2, 1e-4, 0.04));
-        assert!(is_too_small(0.2, 1e-4, 0.001));
-        assert!(!is_too_small(0.2, 0., 0.001));
+        assert!(drawn_size(0.2, 1e-4, 0.04) >= MIN_DRAWN_SIZE_PX);
+        assert!(drawn_size(0.2, 1e-4, 0.001) < MIN_DRAWN_SIZE_PX);
+        assert!(drawn_size(0.2, 0., 0.001) >= MIN_DRAWN_SIZE_PX);
     }
 
     #[test]

@@ -137,6 +137,7 @@ pub fn paint(
             anchor,
             text: ruler.text(db_unit),
             color: rgb(colors::ACCENT).into(),
+            has_backing: true,
         };
         labels::paint_label(window, cx, bounds, label);
     }

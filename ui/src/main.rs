@@ -64,11 +64,18 @@ impl Render for Root {
         div()
             .size_full()
             .bg(rgb(colors::BACKGROUND))
+            .font_features(assets::equal_width_digits())
             .map(|root| match self {
                 Self::Start(start) => root.child(start.clone()),
                 Self::Editor(editor) => root.child(editor.clone()),
             })
     }
+}
+
+fn setup(cx: &mut App) {
+    assets::load_fonts(cx);
+    colors::apply_theme(cx);
+    files::bind_keys(cx);
 }
 
 fn main() {
@@ -86,8 +93,7 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
-            colors::apply_theme(cx);
-            files::bind_keys(cx);
+            setup(cx);
             let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {

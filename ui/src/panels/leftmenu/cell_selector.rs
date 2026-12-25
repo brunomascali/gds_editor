@@ -112,7 +112,7 @@ impl CellSelector {
 
 impl Render for CellSelector {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().w_full().px_2().child(
+        div().w_full().px_4().child(
             Combobox::new(&self.combobox)
                 .small()
                 .w_full()

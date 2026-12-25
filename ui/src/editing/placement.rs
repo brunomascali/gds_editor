@@ -319,6 +319,7 @@ fn paint_violations(
             anchor,
             text,
             color: rgb(colors::DRC_FAILED).into(),
+            has_backing: true,
         };
         labels::paint_label(window, cx, bounds, label);
     }

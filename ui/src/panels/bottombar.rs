@@ -1,15 +1,24 @@
 use gds::Point;
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Window, component::ActiveTheme,
-    div, px, rgb,
+    Context, Div, Entity, IntoElement, ParentElement, Render, Styled, Window,
+    component::ActiveTheme, div, px, rgb,
 };
 
 use crate::{
     canvas::cell_view::CellView,
+    drc::DrcStatus,
     editing::tool::{DrawMode, Tool},
+    panels::{
+        leftmenu::drc_panel::{counted, status_color},
+        rightmenu::layer_list::swatch,
+    },
+    rendering::grid,
     theme::{colors, layers},
     units::format_length,
 };
+
+const SWATCH_WIDTH_PX: f32 = 16.;
+const SWATCH_HEIGHT_PX: f32 = 11.;
 
 pub struct BottomBar {
     cell_view: Entity<CellView>,
@@ -27,20 +36,14 @@ impl BottomBar {
 impl Render for BottomBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cell_view = self.cell_view.read(cx);
-        let position = position_text(cell_view.pointer().read(cx).position, cell_view.db_unit(cx));
-        let status = [
-            cell_view
-                .highlighted_net()
-                .map(|(name, _)| format!("Net: {name}"))
-                .unwrap_or_default(),
-            tool_text(
-                cell_view.tool(),
-                cell_view.draw_mode(),
-                cell_view.active_layer(),
-            ),
-            format!("{} selected", cell_view.selected_count()),
-            format!("Zoom {:.0}%", cell_view.zoom_percent()),
-        ];
+        let db_unit = cell_view.db_unit(cx);
+        let position = position_text(cell_view.pointer().read(cx).position, db_unit);
+        let net = cell_view
+            .highlighted_net()
+            .map(|(name, _)| format!("Net: {name}"));
+        let layer = cell_view.active_layer();
+        let tool = tool_text(cell_view.tool(), cell_view.draw_mode(), layer);
+        let drc = cell_view.drc_status();
         let theme = cx.theme();
 
         div()
@@ -56,33 +59,59 @@ impl Render for BottomBar {
             .items_center()
             .justify_between()
             .px(px(12.))
-            .child(items(position.into_iter().flatten()))
-            .child(items(status))
+            .child(items().children(position.into_iter().flatten()))
+            .child(
+                items()
+                    .children(net)
+                    .child(tool)
+                    .child(format!("{} selected", cell_view.selected_count()))
+                    .child(layer_item(layer))
+                    .child(snap_text(db_unit))
+                    .child(div().text_color(status_color(drc, cx)).child(drc_text(drc))),
+            )
     }
 }
 
-fn items(texts: impl IntoIterator<Item = String>) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(20.))
-        .children(texts.into_iter().filter(|text| !text.is_empty()))
+fn items() -> Div {
+    div().flex().items_center().gap(px(20.))
+}
+
+fn layer_item(layer: Option<i16>) -> Div {
+    let item = div().flex().items_center().gap(px(6.));
+    match layer {
+        Some(layer) => item
+            .child(swatch(layer).w(px(SWATCH_WIDTH_PX)).h(px(SWATCH_HEIGHT_PX)))
+            .child(layers::name(layer)),
+        None => item.child("No active layer"),
+    }
 }
 
 fn tool_text(tool: Tool, draw_mode: DrawMode, active_layer: Option<i16>) -> String {
-    let layer = match (tool, active_layer) {
-        (Tool::Draw, None) => return "Select a layer to draw on".to_string(),
-        (Tool::Label, None) => return "Tool: Label on the polygon you click".to_string(),
-        (Tool::Label, Some(layer)) => return format!("Tool: Label on {}", layers::name(layer)),
-        (Tool::Draw, Some(layer)) => layer,
-        _ => return format!("Tool: {tool:?}"),
-    };
-    let preposition = match draw_mode {
-        DrawMode::Draw => "on",
-        DrawMode::Merge => "into",
-        DrawMode::Erase => "from",
-    };
-    format!("Tool: {draw_mode:?} {preposition} {}", layers::name(layer))
+    match (tool, active_layer) {
+        (Tool::Draw, None) => "Select a layer to draw on".to_string(),
+        (Tool::Label, None) => "Tool: Label on the polygon you click".to_string(),
+        (Tool::Draw, Some(_)) => format!("Tool: {draw_mode:?}"),
+        _ => format!("Tool: {tool:?}"),
+    }
+}
+
+fn snap_text(db_unit: f64) -> String {
+    let nanometers = grid::snap_step(db_unit) as f64 * db_unit * 1e9;
+    format!("Snap {} nm", (nanometers * 1000.).round() / 1000.)
+}
+
+fn drc_text(status: &DrcStatus) -> String {
+    match status {
+        DrcStatus::NotRun => "DRC not run".to_string(),
+        DrcStatus::Running => "DRC running".to_string(),
+        DrcStatus::Outdated => "DRC outdated".to_string(),
+        DrcStatus::Failed(_) => "DRC failed".to_string(),
+        DrcStatus::Finished { results, .. } if results.is_empty() => "No DRC rules".to_string(),
+        DrcStatus::Finished { .. } => match status.violation_count() {
+            0 => "DRC passed".to_string(),
+            count => counted(count, "violation"),
+        },
+    }
 }
 
 fn position_text(cursor: Option<Point>, db_unit: f64) -> Option<[String; 2]> {
@@ -95,19 +124,42 @@ fn position_text(cursor: Option<Point>, db_unit: f64) -> Option<[String; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::drc::RuleResult;
 
     #[test]
-    fn draw_tool_names_its_layer_or_asks_for_one() {
+    fn draw_tool_asks_for_a_layer_when_there_is_none() {
         let draw = |mode, layer| tool_text(Tool::Draw, mode, layer);
         assert_eq!(draw(DrawMode::Draw, None), "Select a layer to draw on");
-        assert_eq!(draw(DrawMode::Draw, Some(11)), "Tool: Draw on metal1");
-        assert_eq!(draw(DrawMode::Merge, Some(11)), "Tool: Merge into metal1");
-        assert_eq!(draw(DrawMode::Erase, Some(11)), "Tool: Erase from metal1");
+        assert_eq!(draw(DrawMode::Merge, Some(11)), "Tool: Merge");
         assert_eq!(
             tool_text(Tool::Select, DrawMode::Draw, Some(11)),
             "Tool: Select"
         );
+    }
+
+    #[test]
+    fn the_snap_step_is_shown_in_nanometers() {
+        assert_eq!(snap_text(1e-10), "Snap 2.5 nm");
+        assert_eq!(snap_text(1e-9), "Snap 5 nm");
+    }
+
+    #[test]
+    fn drc_is_summed_up_in_a_few_words() {
+        let finished = DrcStatus::Finished {
+            results: vec![RuleResult {
+                name: "POLY.1".into(),
+                description: None,
+                violations: vec![],
+                skipped: 0,
+            }],
+            elapsed: Duration::ZERO,
+        };
+        assert_eq!(drc_text(&DrcStatus::NotRun), "DRC not run");
+        assert_eq!(drc_text(&DrcStatus::Failed("No file".into())), "DRC failed");
+        assert_eq!(drc_text(&finished), "DRC passed");
     }
 
     #[test]
