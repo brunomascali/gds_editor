@@ -80,7 +80,10 @@ impl FilePicker {
             _ => {}
         })
         .detach();
-        let folder = start.parent().unwrap_or(start).to_path_buf();
+        let folder = match start.parent() {
+            Some(parent) if !start.is_dir() => parent.to_path_buf(),
+            _ => start.to_path_buf(),
+        };
         Self {
             purpose,
             entries: entries(&folder),

@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui_kit::{
     App, AppContext, AsyncWindowContext, Context, Entity, IntoElement, KeyBinding, ParentElement,
@@ -33,7 +36,7 @@ pub fn bind_keys(cx: &mut App) {
 
 pub fn open(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
     if !cell_view.read(cx).is_modified() {
-        return choose_file(cell_view, window, cx);
+        return replace_file(cell_view, window, cx);
     }
     let name = file_name(cell_view.read(cx).path());
     let cell_view = cell_view.clone();
@@ -47,49 +50,59 @@ pub fn open(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
             .show_cancel(true)
             .ok_text("Discard and open")
             .on_ok(move |_, window, cx| {
-                choose_file(&cell_view, window, cx);
+                replace_file(&cell_view, window, cx);
                 true
             })
     });
 }
 
-fn choose_file(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
+fn replace_file(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
+    let start = cell_view.read(cx).path().to_path_buf();
+    let cell_view = cell_view.clone();
+    let show = move |library, path, _: &mut Window, cx: &mut App| {
+        cell_view.update(cx, |view, cx| view.open(library, path, cx));
+    };
+    choose_file(&start, Rc::new(show), window, cx);
+}
+
+pub type OnOpen = Rc<dyn Fn(gds::Library, PathBuf, &mut Window, &mut App)>;
+
+pub fn choose_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut App) {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
         prompt: None,
     });
-    let cell_view = cell_view.clone();
+    let start = start.to_path_buf();
     window
         .spawn(cx, async move |cx| {
             let path = match chosen.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Err(_)) => {
-                    let _ = cx.update(|window, cx| pick_file(cell_view, window, cx));
+                    let _ = cx.update(|window, cx| pick_file(&start, on_open, window, cx));
                     return;
                 }
                 _ => None,
             };
             if let Some(path) = path {
-                load(&cell_view, path, cx).await;
+                load(on_open, path, cx).await;
             }
         })
         .detach();
 }
 
-fn pick_file(cell_view: Entity<CellView>, window: &mut Window, cx: &mut App) {
-    let start = cell_view.read(cx).path().to_path_buf();
+fn pick_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut App) {
     let open = move |path, window: &mut Window, cx: &mut App| {
-        let cell_view = cell_view.clone();
+        let on_open = on_open.clone();
         window
-            .spawn(cx, async move |cx| load(&cell_view, path, cx).await)
+            .spawn(cx, async move |cx| load(on_open, path, cx).await)
             .detach();
     };
-    filepicker::show(Purpose::Open, &start, open, window, cx);
+    filepicker::show(Purpose::Open, start, open, window, cx);
 }
 
-async fn load(cell_view: &Entity<CellView>, path: PathBuf, cx: &mut AsyncWindowContext) {
+async fn load(on_open: OnOpen, path: PathBuf, cx: &mut AsyncWindowContext) {
     let library = cx
         .background_spawn({
             let path = path.clone();
@@ -97,7 +110,9 @@ async fn load(cell_view: &Entity<CellView>, path: PathBuf, cx: &mut AsyncWindowC
         })
         .await;
     match library {
-        Ok(library) => cell_view.update(cx, |view, cx| view.open(library, path, cx)),
+        Ok(library) => {
+            let _ = cx.update(|window, cx| on_open(library, path, window, cx));
+        }
         Err(error) => show_error(cx, error),
     }
 }

@@ -6,14 +6,14 @@ A GDSII layout editor with design rule checking, written in Rust with [gpui](htt
 
 ## Usage
 
-Run it from the `ui` folder, with the file to open:
+Run it from the `ui` folder, with or without a file to open:
 
 ```sh
 cd ui
 cargo run --release -- testdata/AND2_X1.gds
 ```
 
-Without a file it opens `testdata/stdcells.gds`, a library of 135 cells.
+Without a file it starts with a button to open one. `testdata/stdcells.gds` has a whole library, with 135 cells.
 
 Use the release build: the debug one is much slower on big layouts. On Linux it needs `libxcb` and `libxkbcommon` (with its X11 part).
 
