@@ -141,15 +141,25 @@ impl<P: Pen> LayerPaths<P> {
     }
 
     fn paint(
-        self,
+        mut self,
         surface: &mut impl Surface<Path = P>,
         style: LayerStyle,
         layer: i16,
         highlighted: bool,
     ) {
         if let Some(color) = colors::layer_fill_color(layer, highlighted) {
-            surface.fill(self.fill, color);
+            surface.fill(std::mem::take(&mut self.fill), color);
         }
+        self.paint_outline(surface, style, layer, highlighted);
+    }
+
+    fn paint_outline(
+        self,
+        surface: &mut impl Surface<Path = P>,
+        style: LayerStyle,
+        layer: i16,
+        highlighted: bool,
+    ) {
         let color = colors::layer_outline_color(layer, highlighted);
         let dash = (style == LayerStyle::Dashed).then_some(LAYER_DASH_PX);
         surface.fill(self.straight_outline, color);
@@ -269,6 +279,17 @@ pub fn paint_placement(
         && let Ok(path) = selection.build()
     {
         window.paint_path(path, rgb(color));
+    }
+}
+
+pub fn paint_outlines(window: &mut Window, vp: &Viewport, shapes: &[Boundary]) {
+    let mut paths = PathsByLayer::new();
+    for shape in shapes {
+        let points = to_screen(vp, shape);
+        add_shape(&mut paths, shape.layer, &points, &HashSet::new());
+    }
+    for ((style, layer), layer_paths) in paths {
+        layer_paths.paint_outline(window, style, layer, false);
     }
 }
 

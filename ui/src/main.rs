@@ -1,5 +1,6 @@
 mod action;
 mod assets;
+mod backdrop;
 mod bottombar;
 mod cell_view;
 mod colors;

@@ -35,6 +35,21 @@ impl Viewport {
         })
     }
 
+    pub fn cover(bounds: Bounds<Pixels>, extents: &Rect) -> Option<Self> {
+        let mut viewport = Self::fit(bounds, extents, 1.)?;
+        let gap = |origin: Pixels, offset: f32, size: Pixels| {
+            let size = size.as_f32();
+            size / (size - 2. * (offset - origin.as_f32()))
+        };
+        let factor = gap(bounds.origin.x, viewport.off_x, bounds.size.width).max(gap(
+            bounds.origin.y,
+            viewport.off_y,
+            bounds.size.height,
+        ));
+        viewport.zoom_at(bounds.center(), factor);
+        Some(viewport)
+    }
+
     pub fn zoom_percent(&self) -> f32 {
         self.scale / self.fit_scale * 100.
     }
@@ -97,6 +112,25 @@ mod tests {
         assert_eq!(vp.zoom_percent().round(), 100.);
         vp.zoom_at(bounds.center(), 1.25);
         assert_eq!(vp.zoom_percent().round(), 125.);
+    }
+
+    #[test]
+    fn covering_leaves_no_empty_border() {
+        let bounds = Bounds {
+            origin: point(px(100.), px(50.)),
+            size: size(px(800.), px(600.)),
+        };
+        let extents = Rect {
+            min: Point::new(0, 0),
+            max: Point::new(1000, 1000),
+        };
+        let vp = Viewport::cover(bounds, &extents).unwrap();
+        let corner = |x, y| {
+            let corner = vp.cell_to_screen(Point::new(x, y));
+            (corner.x.as_f32().round(), corner.y.as_f32().round())
+        };
+        assert_eq!(corner(0, 1000), (100., -50.));
+        assert_eq!(corner(1000, 0), (900., 750.));
     }
 
     #[test]

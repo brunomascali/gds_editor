@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    backdrop::Backdrop,
     colors,
     menubar::{self, OnOpen},
     recent,
@@ -40,6 +41,7 @@ struct Row {
 pub struct StartScreen {
     title: &'static str,
     rows: Vec<Row>,
+    backdrop: Option<Backdrop>,
     on_open: OnOpen,
     focus_handle: FocusHandle,
 }
@@ -57,6 +59,7 @@ impl StartScreen {
         Self {
             title,
             rows,
+            backdrop: Backdrop::load(),
             on_open,
             focus_handle,
         }
@@ -162,14 +165,18 @@ impl Render for StartScreen {
                 cx.listener(|this, _: &menubar::Open, window, cx| this.choose_file(window, cx)),
             )
             .size_full()
+            .relative()
+            .overflow_hidden()
             .p_4()
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(13.))
             .text_color(rgb(colors::SELECTION))
+            .children(self.backdrop.as_ref().map(Backdrop::element))
             .child(
                 div()
+                    .relative()
                     .w(px(WIDTH_PX))
                     .max_w_full()
                     .flex()
