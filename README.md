@@ -39,6 +39,7 @@ The GPU is used when there is one, including on WSL.
 | Open / save / save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
 | New tab / close tab | `Ctrl+T` / `Ctrl+W` or middle click |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Reorder tabs | drag |
 | Select / move / draw / label / ruler / net tool | `S` / `M` / `D` / `L` / `R` / `N` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Copy / paste, also between tabs | `Ctrl+C` / `Ctrl+V` |

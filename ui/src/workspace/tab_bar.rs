@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use gpui_kit::{
-    ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled,
+    AppContext, ClickEvent, Context, DragMoveEvent, EmptyView, EntityId, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    Styled,
     assets::IconName,
     component::{
         ActiveTheme, Sizable,
@@ -25,7 +26,10 @@ const MIN_WIDTH_PX: f32 = 120.;
 const MAX_WIDTH_PX: f32 = 240.;
 const MARK_PX: f32 = 18.;
 const DOT_PX: f32 = 7.;
+const EDGE_PX: f32 = 12.;
 const GROUP: &str = "tab";
+
+struct DraggedTab(EntityId);
 
 impl Workspace {
     pub(super) fn tab_bar(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -53,6 +57,12 @@ impl Workspace {
                     .flex()
                     .overflow_x_scroll()
                     .track_scroll(&self.tabs_scroll)
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<DraggedTab>, _window, cx| {
+                            let DraggedTab(id) = *event.drag(cx);
+                            this.drag_tab(id, event.event.position.x, cx);
+                        },
+                    ))
                     .children(tabs),
             )
             .child(
@@ -86,6 +96,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = tab.id();
+        let this = cx.weak_entity();
         let active = index == self.active;
         let modified = tab.is_modified(cx);
         let muted = cx.theme().muted_foreground;
@@ -124,6 +135,10 @@ impl Workspace {
                     this.close(id, window, cx);
                 }
             }))
+            .on_drag(DraggedTab(id), move |_, _, window, cx| {
+                let _ = this.update(cx, |this, cx| this.activate(index, window, cx));
+                cx.new(|_| EmptyView)
+            })
             .when_some(tooltip, |tab, text| {
                 tab.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
             })
@@ -139,6 +154,33 @@ impl Workspace {
             .child(self.close_mark(tab, active, modified, cx))
     }
 
+    fn drag_tab(&mut self, id: EntityId, x: Pixels, cx: &mut Context<Self>) {
+        let position_of = |tabs: &[Tab], id| tabs.iter().position(|tab| tab.id() == id);
+        let Some(from) = position_of(&self.tabs, id) else {
+            return;
+        };
+        let scrolled = self.tabs_scroll.offset().x;
+        let middles: Vec<Pixels> = (0..self.tabs.len())
+            .filter_map(|index| self.tabs_scroll.bounds_for_item(index))
+            .map(|bounds| bounds.center().x + scrolled)
+            .collect();
+        if middles.len() != self.tabs.len() {
+            return;
+        }
+        let strip = self.tabs_scroll.bounds();
+        let edges = (strip.left() + px(EDGE_PX), strip.right() - px(EDGE_PX));
+        let to = dragged_to(&middles, edges, from, x);
+        if to == from {
+            return;
+        }
+        let active = self.tabs[self.active].id();
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = position_of(&self.tabs, active).unwrap_or(to);
+        self.tabs_scroll.scroll_to_item(to);
+        cx.notify();
+    }
+
     fn close_mark(
         &self,
         tab: &Tab,
@@ -151,6 +193,7 @@ impl Workspace {
             .relative()
             .flex_shrink_0()
             .size(px(MARK_PX))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(modified, |mark| {
                 mark.child(
                     div()
@@ -194,6 +237,29 @@ impl Workspace {
     }
 }
 
+fn dragged_to(
+    middles: &[Pixels],
+    (left, right): (Pixels, Pixels),
+    from: usize,
+    x: Pixels,
+) -> usize {
+    let (before, after) = (&middles[..from], &middles[from + 1..]);
+    let passed_right = after.iter().take_while(|middle| x > **middle).count();
+    let passed_left = before
+        .iter()
+        .rev()
+        .take_while(|middle| x < **middle)
+        .count();
+    let to = from + passed_right - passed_left;
+    if x > right {
+        to.max((from + 1).min(middles.len() - 1))
+    } else if x < left {
+        to.min(from.saturating_sub(1))
+    } else {
+        to
+    }
+}
+
 fn tooltip_text(path: &Path, modified: bool) -> SharedString {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let unsaved = if modified { " (unsaved changes)" } else { "" };
@@ -219,6 +285,30 @@ fn folder_shown(paths: &[Option<&Path>], index: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dragged_tab_moves_past_every_tab_whose_middle_it_crossed() {
+        let middles = [50., 150., 250., 350.].map(px);
+        let to = |from, x| dragged_to(&middles, (px(12.), px(388.)), from, px(x));
+        assert_eq!(to(1, 180.), 1);
+        assert_eq!(to(1, 240.), 1);
+        assert_eq!(to(1, 260.), 2);
+        assert_eq!(to(0, 900.), 3);
+        assert_eq!(to(2, 140.), 1);
+        assert_eq!(to(3, -10.), 0);
+        assert_eq!(to(0, 5.), 0);
+        assert_eq!(to(3, 395.), 3);
+    }
+
+    #[test]
+    fn dragging_to_the_edge_moves_past_hidden_tabs_one_at_a_time() {
+        let middles = [-150., -50., 50., 150., 250., 350.].map(px);
+        let to = |from, x| dragged_to(&middles, (px(12.), px(188.)), from, px(x));
+        assert_eq!(to(3, 180.), 3);
+        assert_eq!(to(3, 190.), 4);
+        assert_eq!(to(2, 20.), 2);
+        assert_eq!(to(2, 5.), 1);
+    }
 
     #[test]
     fn the_folder_is_shown_only_for_files_with_the_same_name() {
