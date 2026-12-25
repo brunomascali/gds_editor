@@ -29,6 +29,10 @@ impl Render for BottomBar {
         let cell_view = self.cell_view.read(cx);
         let position = position_text(cell_view.pointer().read(cx).position, cell_view.db_unit(cx));
         let status = [
+            cell_view
+                .highlighted_net()
+                .map(|(name, _)| format!("Net: {name}"))
+                .unwrap_or_default(),
             tool_text(
                 cell_view.tool(),
                 cell_view.draw_mode(),
@@ -58,7 +62,11 @@ impl Render for BottomBar {
 }
 
 fn items(texts: impl IntoIterator<Item = String>) -> impl IntoElement {
-    div().flex().items_center().gap(px(20.)).children(texts)
+    div()
+        .flex()
+        .items_center()
+        .gap(px(20.))
+        .children(texts.into_iter().filter(|text| !text.is_empty()))
 }
 
 fn tool_text(tool: Tool, draw_mode: DrawMode, active_layer: Option<i16>) -> String {

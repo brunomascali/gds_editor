@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use gds::{Boundary, Edge, EdgeRelation, Element, Rect};
 use gpui_kit::{
@@ -36,6 +39,7 @@ pub struct Overlay {
     pub grip: Option<Edge>,
     pub user_unit: f64,
     pub show_labels: bool,
+    pub only_labels: Option<Arc<HashSet<usize>>>,
 }
 
 pub trait Pen: Default {
@@ -268,6 +272,19 @@ pub fn paint_placement(
     }
 }
 
+pub fn paint_net(window: &mut Window, bounds: Bounds<Pixels>, vp: &Viewport, shapes: &[Boundary]) {
+    window.paint_quad(fill(bounds, colors::dim_color()));
+    let layers = shapes.iter().map(|shape| shape.layer).collect();
+    let mut paths = PathsByLayer::new();
+    for shape in shapes {
+        let points = to_screen(vp, shape);
+        if is_on_screen(&points, bounds) {
+            add_shape(&mut paths, shape.layer, &points, &layers);
+        }
+    }
+    paint_layers(window, paths, &layers);
+}
+
 pub fn paint_area(window: &mut Window, vp: &Viewport, area: &Rect) {
     let area = Bounds::from_corners(
         vp.cell_to_screen(gds::Point::new(area.min.x, area.max.y)),
@@ -409,10 +426,7 @@ pub fn paint_violations(window: &mut Window, vp: &Viewport, violations: &[EdgeRe
     }
 }
 
-pub fn paint_focus(window: &mut Window, vp: &Viewport, violation: &EdgeRelation) {
-    let Some(area) = Rect::around(violation.region()) else {
-        return;
-    };
+pub fn paint_focus(window: &mut Window, vp: &Viewport, area: &Rect) {
     let frame = Bounds::from_corners(
         vp.cell_to_screen(gds::Point::new(area.min.x, area.max.y)),
         vp.cell_to_screen(gds::Point::new(area.max.x, area.min.y)),

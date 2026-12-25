@@ -23,7 +23,8 @@ icon_assets!(
         FlipVertical2,
         Layers,
         Redo2,
-        Type
+        Type,
+        Waypoints
     ]
 );
 
@@ -62,6 +63,7 @@ mod tests {
             IconName::Ruler,
             IconName::Redo2,
             IconName::Type,
+            IconName::Waypoints,
             IconName::Trash,
             IconName::Play,
             IconName::Undo2,

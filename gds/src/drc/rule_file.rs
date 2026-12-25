@@ -10,7 +10,10 @@ use super::{
     Relation, Rule, Sides, Wide,
     derived::{self, Derivation, DerivedLayer},
 };
-use crate::{BooleanOperation, Boundary, Cell, Element, IntoDbUnits, Length, combine};
+use crate::{
+    BooleanOperation, Boundary, Cell, Element, IntoDbUnits, Length, combine,
+    netlist::{Connection, TransistorLayers},
+};
 
 const LENGTH_TOLERANCE_NM: f64 = 1e-6;
 
@@ -19,6 +22,17 @@ pub struct RuleFile {
     layers: HashMap<String, i16>,
     derived: Vec<DerivedLayer>,
     rules: Vec<RuleDefinition>,
+    connections: Vec<Connection>,
+    transistors: Option<TransistorLayers>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransistorNames {
+    channel: String,
+    gate: String,
+    source_drain: String,
+    pmos_inside: String,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +41,9 @@ struct Document {
     layers: HashMap<String, i16>,
     #[serde(default)]
     derived: BTreeMap<String, Derivation>,
+    #[serde(default)]
+    connections: BTreeMap<String, Vec<String>>,
+    transistors: Option<TransistorNames>,
     #[serde(default)]
     rules: Vec<RuleDefinition>,
 }
@@ -133,13 +150,46 @@ impl RuleFile {
         let Document {
             mut layers,
             derived,
+            connections,
+            transistors,
             rules,
         } = toml::from_str(text).map_err(invalid)?;
         let derived = derived::resolve(derived, &mut layers).map_err(invalid)?;
+        let layer = |section: &str, name: &String| {
+            layers
+                .get(name)
+                .copied()
+                .ok_or_else(|| invalid(format!("[{section}] uses unknown layer \"{name}\"")))
+        };
+        let connections = connections
+            .iter()
+            .map(|(cut, joins)| {
+                Ok(Connection {
+                    cut: layer("connections", cut)?,
+                    joins: joins
+                        .iter()
+                        .map(|name| layer("connections", name))
+                        .collect::<io::Result<_>>()?,
+                })
+            })
+            .collect::<io::Result<_>>()?;
+        let transistors = transistors
+            .map(|names| {
+                let layer = |name| layer("transistors", name);
+                io::Result::Ok(TransistorLayers {
+                    channel: layer(&names.channel)?,
+                    gate: layer(&names.gate)?,
+                    source_drain: layer(&names.source_drain)?,
+                    pmos_inside: layer(&names.pmos_inside)?,
+                })
+            })
+            .transpose()?;
         let file = Self {
             layers,
             derived,
             rules,
+            connections,
+            transistors,
         };
         for rule in &file.rules {
             rule.check_limits().map_err(invalid)?;
@@ -172,6 +222,39 @@ impl RuleFile {
         prepared
     }
 
+    pub(crate) fn connections(&self) -> &[Connection] {
+        &self.connections
+    }
+
+    pub(crate) fn transistor_layers(&self) -> Option<TransistorLayers> {
+        self.transistors
+    }
+
+    pub(crate) fn drawn_layer(&self, layer: i16) -> i16 {
+        self.derived
+            .iter()
+            .find(|derived| derived.layer == layer)
+            .map_or(layer, |derived| self.drawn_layer(derived.inputs.0))
+    }
+
+    pub(crate) fn prepare_layers(&self, cell: &Cell, wanted: &BTreeSet<i16>) -> Cell {
+        let needed = self.with_inputs(wanted.clone());
+        let mut file = self.clone();
+        file.layers.retain(|_, layer| needed.contains(layer));
+        file.derived
+            .retain(|derived| needed.contains(&derived.layer));
+        file.prepare(cell)
+    }
+
+    fn with_inputs(&self, mut needed: BTreeSet<i16>) -> BTreeSet<i16> {
+        for derived in self.derived.iter().rev() {
+            if needed.contains(&derived.layer) {
+                needed.extend(<[_; 2]>::from(derived.inputs));
+            }
+        }
+        needed
+    }
+
     pub fn affected_by(&self, changed: &BTreeSet<i16>) -> Self {
         let mut affected = changed.clone();
         for derived in &self.derived {
@@ -195,6 +278,8 @@ impl RuleFile {
             layers: self.layers.clone(),
             derived: self.derived.clone(),
             rules,
+            connections: vec![],
+            transistors: None,
         };
         let needed = file.input_layers();
         file.derived
@@ -203,17 +288,8 @@ impl RuleFile {
     }
 
     pub fn input_layers(&self) -> BTreeSet<i16> {
-        let mut needed: BTreeSet<i16> = self
-            .rules
-            .iter()
-            .flat_map(|rule| self.layer_numbers(rule))
-            .collect();
-        for derived in self.derived.iter().rev() {
-            if needed.contains(&derived.layer) {
-                needed.extend(<[_; 2]>::from(derived.inputs));
-            }
-        }
-        needed
+        let used = self.rules.iter().flat_map(|rule| self.layer_numbers(rule));
+        self.with_inputs(used.collect())
     }
 
     fn layer_numbers(&self, rule: &RuleDefinition) -> [i16; 2] {
@@ -414,6 +490,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn connections_and_transistors_need_known_layers() {
+        let error = |section: &str| {
+            let text = format!("[layers]\npoly = 9\ncontact = 10\n\n{section}");
+            RuleFile::parse(&text).unwrap_err().to_string()
+        };
+        assert_eq!(
+            error("[connections]\ncontact = [\"poly\", \"metal1\"]"),
+            "[connections] uses unknown layer \"metal1\""
+        );
+        assert_eq!(
+            error(
+                "[transistors]\nchannel = \"poly\"\ngate = \"gate\"\nsource_drain = \"poly\"\npmos_inside = \"poly\""
+            ),
+            "[transistors] uses unknown layer \"gate\""
+        );
     }
 
     #[test]

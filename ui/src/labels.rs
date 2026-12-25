@@ -64,7 +64,11 @@ pub fn paint(
         return areas;
     }
     for (index, text) in visible_texts(elements, &overlay.hidden_layers) {
-        if overlay.lifted.contains(&index) {
+        let is_left_out = overlay
+            .only_labels
+            .as_ref()
+            .is_some_and(|only| !only.contains(&index));
+        if is_left_out || overlay.lifted.contains(&index) {
             continue;
         }
         if is_too_small(text.transform.magnification, overlay.user_unit, vp.scale) {

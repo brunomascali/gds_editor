@@ -1,11 +1,19 @@
 pub mod layer_list;
+pub mod transistor_list;
 
-use gpui_kit::{Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, rgb};
+use gpui_kit::{
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
+    component::separator::Separator, div, rgb,
+};
 
-use crate::{colors, rightmenu::layer_list::LayerList};
+use crate::{
+    colors,
+    rightmenu::{layer_list::LayerList, transistor_list::TransistorList},
+};
 
 pub struct RightMenu {
     pub layer_list: Entity<LayerList>,
+    pub transistor_list: Entity<TransistorList>,
 }
 
 impl Render for RightMenu {
@@ -15,6 +23,8 @@ impl Render for RightMenu {
             .flex()
             .flex_col()
             .bg(rgb(colors::RIGHTMENU))
-            .child(self.layer_list.clone())
+            .child(div().flex_1().min_h_0().child(self.layer_list.clone()))
+            .child(Separator::horizontal().color(rgb(colors::BORDER)))
+            .child(div().flex_1().min_h_0().child(self.transistor_list.clone()))
     }
 }

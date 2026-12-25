@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use gds::{EdgeRelation, Element, Library, Rect, Replacement, Turn};
+use gds::{Boundary, EdgeRelation, Element, Library, Netlist, Rect, Replacement, RuleFile, Turn};
 use gpui_kit::{
     App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle,
     HoverListenerMode, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -41,6 +41,17 @@ const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const DRAG_THRESHOLD: f32 = 6.0;
 const ZOOM_BUTTON_FACTOR: f32 = 1.25;
 const VIOLATION_CONTEXT_MICRONS: f64 = 1.;
+
+struct NetSeed {
+    point: gds::Point,
+    layer: Option<i16>,
+}
+
+struct HighlightedNet {
+    net: usize,
+    shapes: Arc<Vec<Boundary>>,
+    labels: Arc<HashSet<usize>>,
+}
 
 pub struct CellView {
     library: Entity<Library>,
@@ -79,6 +90,11 @@ pub struct CellView {
     show_violations: bool,
     violations_lit: bool,
     focused_violation: Option<(usize, EdgeRelation)>,
+    netlist: Option<Arc<Netlist>>,
+    netlist_task: Option<Task<()>>,
+    net_seed: Option<NetSeed>,
+    highlighted_net: Option<HighlightedNet>,
+    focused_channel: Option<Boundary>,
     blink: Option<Task<()>>,
 
     start_mouse: Option<Point<Pixels>>,
@@ -96,6 +112,7 @@ impl CellView {
     pub fn new(library: Entity<Library>, path: PathBuf, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |this, library, cx| {
             this.expanded = Expanded::new(library.read(cx), &this.current_cell);
+            this.find_nets(cx);
             if this.live_drc {
                 this.refresh_drc(cx);
             } else {
@@ -109,7 +126,7 @@ impl CellView {
         let current_cell = library.read(cx).top_cell().unwrap().name.clone();
         let expanded = Expanded::new(library.read(cx), &current_cell);
         let extents = library.read(cx).cell_extents(&current_cell);
-        Self {
+        let mut view = Self {
             library,
             current_cell,
             expanded,
@@ -145,6 +162,11 @@ impl CellView {
             show_violations: true,
             violations_lit: true,
             focused_violation: None,
+            netlist: None,
+            netlist_task: None,
+            net_seed: None,
+            highlighted_net: None,
+            focused_channel: None,
             blink: None,
             start_mouse: None,
             press_position: None,
@@ -154,7 +176,9 @@ impl CellView {
             draw_mode: DrawMode::Draw,
             path,
             modified: false,
-        }
+        };
+        view.find_nets(cx);
+        view
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -186,6 +210,11 @@ impl CellView {
         self.highlighted_layers.clear();
         self.drc = DrcStatus::NotRun;
         self.focused_violation = None;
+        self.focused_channel = None;
+        self.net_seed = None;
+        self.highlighted_net = None;
+        self.netlist = None;
+        self.find_nets(cx);
         self.refresh = None;
         self.hovered = None;
         self.grip = None;
@@ -1036,14 +1065,129 @@ impl CellView {
             return;
         };
         self.focused_violation = Some((rule, violation));
-        let context = VIOLATION_CONTEXT_MICRONS / (self.db_unit(cx) * MICRONS_PER_METER);
-        if let Some(mut vp) = self.viewport.get()
-            && let Some(area) = Rect::around(violation.region())
-        {
-            vp.look_at(self.canvas_bounds.get(), &area, context as f32);
-            self.viewport.set(Some(vp));
+        self.focused_channel = None;
+        if let Some(area) = Rect::around(violation.region()) {
+            self.look_at(cx, &area);
         }
         cx.notify();
+    }
+
+    fn find_nets(&mut self, cx: &mut Context<Self>) {
+        let cell = self.expanded.cell.clone();
+        let own_elements = self
+            .library
+            .read(cx)
+            .cell(&self.current_cell)
+            .map_or(0, |cell| cell.elements.len());
+        let netlist = cx.background_spawn(async move {
+            let rules = RuleFile::read(RULES_PATH)?;
+            io::Result::Ok(Netlist::new(&rules, &cell, own_elements))
+        });
+        self.netlist_task = Some(cx.spawn(async move |this, cx| {
+            let netlist = netlist.await;
+            let _ = this.update(cx, |this, cx| {
+                match netlist {
+                    Ok(netlist) => this.netlist = Some(Arc::new(netlist)),
+                    Err(error) => eprintln!("Could not read {RULES_PATH}: {error}"),
+                }
+                this.highlight_seed();
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn netlist(&self) -> Option<&Arc<Netlist>> {
+        self.netlist.as_ref()
+    }
+
+    pub fn highlighted_net(&self) -> Option<(&str, usize)> {
+        let net = self.highlighted_net.as_ref()?.net;
+        Some((self.netlist.as_ref()?.names.get(net)?, net))
+    }
+
+    fn highlight_seed(&mut self) {
+        self.highlighted_net =
+            self.net_seed
+                .as_ref()
+                .zip(self.netlist.as_ref())
+                .and_then(|(seed, netlist)| {
+                    let accepts = |layer| seed.layer.is_none_or(|seed| seed == layer);
+                    let &(net, _) = netlist.nets_at(seed.point, accepts).first()?;
+                    let shapes = Arc::new(netlist.shapes_of(net).cloned().collect());
+                    let elements = self.expanded.cell.elements.iter().enumerate();
+                    let labels = elements
+                    .filter(|(_, element)| {
+                        matches!(element, Element::Text(text) if netlist.has_label(net, text))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                    Some(HighlightedNet {
+                        net,
+                        shapes,
+                        labels: Arc::new(labels),
+                    })
+                });
+    }
+
+    fn net_click(&mut self, cx: &mut Context<Self>, point: gds::Point) {
+        let nets = self.netlist.as_ref().map_or(vec![], |netlist| {
+            netlist.nets_at(point, |layer| self.is_layer_visible(layer))
+        });
+        let current = self.highlighted_net.as_ref().map(|current| current.net);
+        let next = nets
+            .iter()
+            .position(|&(net, _)| Some(net) == current)
+            .map_or(0, |position| (position + 1) % nets.len());
+        self.net_seed = match nets.get(next) {
+            Some(&(_, layer)) => Some(NetSeed {
+                point,
+                layer: Some(layer),
+            }),
+            None => self
+                .netlist
+                .is_none()
+                .then_some(NetSeed { point, layer: None }),
+        };
+        self.highlight_seed();
+        cx.notify();
+    }
+
+    pub fn focused_transistor(&self) -> Option<usize> {
+        let channel = self.focused_channel.as_ref()?;
+        let transistors = &self.netlist.as_ref()?.transistors;
+        transistors.iter().position(|t| t.channel == *channel)
+    }
+
+    pub fn focus_transistor(&mut self, index: usize, cx: &mut Context<Self>) {
+        let transistor = self
+            .netlist
+            .as_ref()
+            .and_then(|netlist| netlist.transistors.get(index));
+        let Some(channel) = transistor.map(|transistor| transistor.channel.clone()) else {
+            return;
+        };
+        if let Some(area) = Rect::around(channel.coordinates.iter().copied()) {
+            self.look_at(cx, &area);
+        }
+        self.focused_channel = Some(channel);
+        self.focused_violation = None;
+        cx.notify();
+    }
+
+    fn look_at(&self, cx: &App, area: &Rect) {
+        let context = VIOLATION_CONTEXT_MICRONS / (self.db_unit(cx) * MICRONS_PER_METER);
+        if let Some(mut vp) = self.viewport.get() {
+            vp.look_at(self.canvas_bounds.get(), area, context as f32);
+            self.viewport.set(Some(vp));
+        }
+    }
+
+    fn focused_area(&self) -> Option<Rect> {
+        if let Some((_, violation)) = self.focused_violation().and(self.focused_violation) {
+            return Rect::around(violation.region());
+        }
+        self.focused_transistor()?;
+        Rect::around(self.focused_channel.as_ref()?.coordinates.iter().copied())
     }
 
     pub fn violations_visible(&self) -> bool {
@@ -1158,6 +1302,10 @@ impl CellView {
             }
             Tool::Ruler => {
                 self.ruler_click(cx, event.position(), event.modifiers().shift);
+                return;
+            }
+            Tool::Net => {
+                self.net_click(cx, position);
                 return;
             }
             Tool::Select => {}
@@ -1321,6 +1469,11 @@ impl CellView {
             self.selected.clear();
         } else if self.focused_violation().is_some() {
             self.focused_violation = None;
+        } else if self.focused_transistor().is_some() {
+            self.focused_channel = None;
+        } else if self.net_seed.is_some() {
+            self.net_seed = None;
+            self.highlighted_net = None;
         } else if !self.rulers.is_empty() {
             self.change_rulers(vec![]);
         } else {
@@ -1466,6 +1619,7 @@ impl Render for CellView {
             grip: self.grip.map(|grip| grip.side),
             user_unit: library.user_unit,
             show_labels: self.show_labels,
+            only_labels: self.highlighted_net.as_ref().map(|net| net.labels.clone()),
         };
         let mut violations = if self.show_violations && self.violations_lit {
             self.drc.visible_violations(&self.hidden_rules)
@@ -1477,6 +1631,8 @@ impl Render for CellView {
             .and(self.focused_violation)
             .map(|(_, violation)| violation);
         violations.extend(focused.filter(|focused| !violations.contains(focused)));
+        let focused_area = self.focused_area();
+        let net = self.highlighted_net.as_ref().map(|net| net.shapes.clone());
         let db_unit = library.db_unit;
         let snap_step = grid::snap_step(db_unit);
         let rulers = self.rulers.clone();
@@ -1589,10 +1745,13 @@ impl Render for CellView {
                         layout_image
                             .borrow_mut()
                             .paint(window, bounds, &vp, &cell, &overlay, snap_step);
+                        if let Some(net) = &net {
+                            painter::paint_net(window, bounds, &vp, net);
+                        }
                         painter::paint_marks(window, &vp, &cell.elements, &overlay);
                         painter::paint_violations(window, &vp, &violations);
-                        if let Some(violation) = &focused {
-                            painter::paint_focus(window, &vp, violation);
+                        if let Some(area) = &focused_area {
+                            painter::paint_focus(window, &vp, area);
                         }
                         *label_areas.borrow_mut() =
                             labels::paint(window, cx, bounds, &vp, &cell.elements, &overlay);

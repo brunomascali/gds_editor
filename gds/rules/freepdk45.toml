@@ -22,6 +22,7 @@ metal7 = 23
 
 [derived]
 gate = { and = ["poly", "active"] }
+source_drain = { not = ["active", "poly"] }
 field_poly = { not = ["poly", "active"] }
 active_contact = { and = ["contact", "active"] }
 well = { or = ["nwell", "pwell"] }
@@ -41,6 +42,21 @@ via5_outside_metal5 = { not = ["via5", "metal5"] }
 via5_outside_metal6 = { not = ["via5", "metal6"] }
 via6_outside_metal6 = { not = ["via6", "metal6"] }
 via6_outside_metal7 = { not = ["via6", "metal7"] }
+
+[connections]
+contact = ["source_drain", "poly", "metal1"]
+via1 = ["metal1", "metal2"]
+via2 = ["metal2", "metal3"]
+via3 = ["metal3", "metal4"]
+via4 = ["metal4", "metal5"]
+via5 = ["metal5", "metal6"]
+via6 = ["metal6", "metal7"]
+
+[transistors]
+channel = "gate"
+gate = "poly"
+source_drain = "source_drain"
+pmos_inside = "nwell"
 
 [[rules]]
 name = "POLY.1"

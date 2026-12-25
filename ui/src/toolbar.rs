@@ -24,11 +24,12 @@ pub enum Tool {
     Draw,
     Label,
     Ruler,
+    Net,
 }
 
 impl Tool {
     pub fn places_points(self) -> bool {
-        matches!(self, Self::Draw | Self::Label | Self::Ruler)
+        matches!(self, Self::Draw | Self::Label | Self::Ruler | Self::Net)
     }
 }
 
@@ -233,6 +234,14 @@ impl Render for Toolbar {
                         IconName::Ruler,
                         "Measure between two clicks (Shift for a straight line, Esc removes all rulers)",
                         Tool::Ruler,
+                        cx,
+                    ))
+                    .child(self.tool_button(
+                        "tool-net",
+                        "Net",
+                        IconName::Waypoints,
+                        "Click a wire to light up everything connected to it (click again for the one below, Esc clears)",
+                        Tool::Net,
                         cx,
                     ))
                     .content(divider())

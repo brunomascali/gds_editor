@@ -1,4 +1,6 @@
-use gds::{Boundary, Cell, Element, Point, Rect, Text};
+use std::collections::BTreeSet;
+
+use gds::{Boundary, Cell, Element, Netlist, Point, Rect, Text};
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Render, SharedString, Styled, Window,
@@ -198,10 +200,14 @@ impl Render for Properties {
         let properties = match (cell_view.selected_element(cx), cell_view.selected_count()) {
             (Some((_, element)), _) => element_properties(element, db_unit),
             (None, 0) => {
-                cell_properties(cell_view.get_cell(cx), cell_view.expanded_cell(), db_unit)
-                    .into_iter()
-                    .map(|(label, value)| (label, Value::Shown(value)))
-                    .collect()
+                let net = cell_view.highlighted_net().zip(cell_view.netlist());
+                net.map_or_else(
+                    || cell_properties(cell_view.get_cell(cx), cell_view.expanded_cell(), db_unit),
+                    |((_, net), netlist)| net_properties(netlist, net),
+                )
+                .into_iter()
+                .map(|(label, value)| (label, Value::Shown(value)))
+                .collect()
             }
             (None, _) => {
                 return content
@@ -222,7 +228,7 @@ impl Render for Properties {
                 Value::Shown(value) => row.child(
                     div()
                         .min_w_0()
-                        .truncate()
+                        .text_right()
                         .text_color(rgb(colors::SELECTION))
                         .child(value),
                 ),
@@ -249,6 +255,21 @@ fn selection_text(elements: &[Element]) -> String {
     .flatten()
     .collect();
     format!("{} selected", parts.join(" and "))
+}
+
+fn net_properties(netlist: &Netlist, net: usize) -> Vec<(&'static str, String)> {
+    let layers: BTreeSet<i16> = netlist.shapes_of(net).map(|shape| shape.layer).collect();
+    let layers: Vec<String> = layers.into_iter().map(layers::name).collect();
+    let transistors = &netlist.transistors;
+    let gates = transistors.iter().filter(|t| t.gate == net).count();
+    let ends = transistors.iter().filter(|t| t.ends.contains(&net)).count();
+    vec![
+        ("Net", netlist.names[net].clone()),
+        ("Shapes", netlist.shapes_of(net).count().to_string()),
+        ("Gates", gates.to_string()),
+        ("Sources and drains", ends.to_string()),
+        ("Layers", layers.join(", ")),
+    ]
 }
 
 fn cell_properties(cell: &Cell, expanded: &Cell, db_unit: f64) -> Vec<(&'static str, String)> {
@@ -409,6 +430,35 @@ mod tests {
                 ("Layers", "1".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn a_net_counts_what_it_connects() {
+        let shape = |net, layer| gds::NetShape {
+            net,
+            boundary: Boundary {
+                layer,
+                ..Default::default()
+            },
+        };
+        let transistor = |gate, ends| gds::Transistor {
+            kind: gds::TransistorKind::Nmos,
+            channel: Boundary::default(),
+            width: 1,
+            length: 1,
+            gate,
+            ends,
+        };
+        let netlist = Netlist {
+            names: vec!["A".into(), "ZN".into()],
+            shapes: vec![shape(1, 11), shape(0, 9), shape(1, 1), shape(1, 11)],
+            transistors: vec![transistor(0, [1, 1]), transistor(1, [0, 1])],
+        };
+        let values: Vec<_> = net_properties(&netlist, 1)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(values, ["ZN", "3", "1", "2", "active, metal1"]);
     }
 
     #[test]

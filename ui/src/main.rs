@@ -47,6 +47,7 @@ use crate::menubar::MenuBar;
 use crate::placement::PlacementPreview;
 use crate::rightmenu::RightMenu;
 use crate::rightmenu::layer_list::LayerList;
+use crate::rightmenu::transistor_list::TransistorList;
 use crate::selection_bar::SelectionBar;
 use crate::{bottombar::BottomBar, cell_view::CellView, toolbar::Toolbar};
 
@@ -177,7 +178,11 @@ fn main() {
                     });
 
                     let layer_list = cx.new(|cx| LayerList::new(cell_view.clone(), cx));
-                    let right_menu = cx.new(|_| RightMenu { layer_list });
+                    let transistor_list = cx.new(|cx| TransistorList::new(cell_view.clone(), cx));
+                    let right_menu = cx.new(|_| RightMenu {
+                        layer_list,
+                        transistor_list,
+                    });
                     cx.new(|_| Root {
                         menu_bar,
                         toolbar,
