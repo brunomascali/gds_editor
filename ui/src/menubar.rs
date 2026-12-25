@@ -19,10 +19,12 @@ use crate::{
     cell_view::CellView,
     colors,
     filepicker::{self, Purpose},
+    recent,
 };
 
 pub const HEIGHT_PX: f32 = 30.;
-const APP_NAME: &str = "GDS Layout Editor";
+pub const APP_NAME: &str = "GDS Layout Editor";
+pub const APP_DESCRIPTION: &str = "View, edit and check GDSII chip layouts.";
 
 actions!(file, [Open, Save, SaveAs]);
 
@@ -59,7 +61,8 @@ pub fn open(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
 fn replace_file(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
     let start = cell_view.read(cx).path().to_path_buf();
     let cell_view = cell_view.clone();
-    let show = move |library, path, _: &mut Window, cx: &mut App| {
+    let show = move |library, path: PathBuf, _: &mut Window, cx: &mut App| {
+        recent::remember(&path);
         cell_view.update(cx, |view, cx| view.open(library, path, cx));
     };
     choose_file(&start, Rc::new(show), window, cx);
@@ -94,12 +97,15 @@ pub fn choose_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut 
 
 fn pick_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut App) {
     let open = move |path, window: &mut Window, cx: &mut App| {
-        let on_open = on_open.clone();
-        window
-            .spawn(cx, async move |cx| load(on_open, path, cx).await)
-            .detach();
+        open_path(path, on_open.clone(), window, cx);
     };
     filepicker::show(Purpose::Open, start, open, window, cx);
+}
+
+pub fn open_path(path: PathBuf, on_open: OnOpen, window: &mut Window, cx: &mut App) {
+    window
+        .spawn(cx, async move |cx| load(on_open, path, cx).await)
+        .detach();
 }
 
 async fn load(on_open: OnOpen, path: PathBuf, cx: &mut AsyncWindowContext) {
@@ -159,8 +165,11 @@ pub fn save_as(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) 
 
 fn write(cell_view: &Entity<CellView>, path: PathBuf, window: &mut Window, cx: &mut App) {
     let name = file_name(&path);
-    let note = match cell_view.update(cx, |view, cx| view.save_to(path, cx)) {
-        Ok(()) => Notification::success(format!("Saved {name}")),
+    let note = match cell_view.update(cx, |view, cx| view.save_to(path.clone(), cx)) {
+        Ok(()) => {
+            recent::remember(&path);
+            Notification::success(format!("Saved {name}"))
+        }
         Err(error) => Notification::error(format!("Could not save {name}: {error}")),
     };
     window.push_notification(note, cx);
@@ -175,14 +184,14 @@ fn show_about(window: &mut Window, cx: &mut App) {
         dialog
             .title(APP_NAME)
             .description(format!(
-                "Version {}. View, edit and check GDSII chip layouts.",
+                "Version {}. {APP_DESCRIPTION}",
                 env!("CARGO_PKG_VERSION")
             ))
             .ok_text("Close")
     });
 }
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()

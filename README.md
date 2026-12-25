@@ -13,7 +13,7 @@ cd ui
 cargo run --release -- testdata/AND2_X1.gds
 ```
 
-Without a file it starts with a button to open one. `testdata/stdcells.gds` has a whole library, with 135 cells.
+Without a file it starts with your recent files, or a few examples the first time.
 
 Use the release build: the debug one is much slower on big layouts. On Linux it needs `libxcb` and `libxkbcommon` (with its X11 part).
 
