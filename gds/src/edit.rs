@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{BooleanOperation, Boundary, Cell, Element, Point, Rect, combine};
+use crate::{BooleanOperation, Boundary, Cell, Element, Point, Rect, Text, combine};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Replacement {
@@ -60,18 +60,20 @@ impl Cell {
         turn: Turn,
         step: i32,
     ) -> Option<Replacement> {
-        let (indices, mut boundaries) = self.boundaries_of(indices);
-        let points: Vec<Point> = boundaries
+        let (indices, originals) = self.shapes_and_labels(indices);
+        let is_shape = |element: &&Element| matches!(element, Element::Boundary(_));
+        let has_shape = originals.iter().any(|element| is_shape(&element));
+        let points: Vec<Point> = originals
             .iter()
-            .flat_map(|boundary| boundary.coordinates.iter().copied())
+            .filter(|element| !has_shape || is_shape(element))
+            .flat_map(|element| element.points().iter().copied())
             .collect();
         let turned = turn.around(&points, step)?;
-        for boundary in &mut boundaries {
-            for point in &mut boundary.coordinates {
-                *point = turned(*point)?;
-            }
+        let mut elements = originals.clone();
+        for point in elements.iter_mut().flat_map(Element::points_mut) {
+            *point = turned(*point)?;
         }
-        Some(self.replace(indices, boundaries))
+        (elements != originals).then(|| self.replace(indices, elements))
     }
 
     pub fn change_layer(
@@ -79,28 +81,49 @@ impl Cell {
         indices: impl IntoIterator<Item = usize>,
         layer: i16,
     ) -> Option<Replacement> {
-        let (indices, boundaries): (Vec<usize>, Vec<Boundary>) = {
-            let (indices, boundaries) = self.boundaries_of(indices);
+        let (indices, elements): (Vec<usize>, Vec<Element>) = {
+            let (indices, elements) = self.shapes_and_labels(indices);
             indices
                 .into_iter()
-                .zip(boundaries)
-                .filter(|(_, boundary)| boundary.layer != layer)
-                .map(|(index, boundary)| (index, Boundary { layer, ..boundary }))
+                .zip(elements)
+                .filter(|(_, element)| element.layer() != Some(layer))
+                .map(|(index, element)| (index, element.on_layer(layer)))
                 .unzip()
         };
-        (!indices.is_empty()).then(|| self.replace(indices, boundaries))
+        (!indices.is_empty()).then(|| self.replace(indices, elements))
     }
 
-    fn boundaries_of(
+    pub fn resize(&mut self, index: usize, width: i32, height: i32) -> Option<Replacement> {
+        let Element::Boundary(boundary) = self.elements.get(index)? else {
+            return None;
+        };
+        let resized = boundary.resized(width, height)?;
+        (resized != *boundary).then(|| self.replace(vec![index], vec![resized]))
+    }
+
+    pub fn rename_label(&mut self, index: usize, name: &str) -> Option<Replacement> {
+        let Element::Text(text) = self.elements.get(index)? else {
+            return None;
+        };
+        let renamed = Text {
+            text: name.to_string(),
+            ..text.clone()
+        };
+        (renamed != *text).then(|| self.replace(vec![index], vec![renamed]))
+    }
+
+    pub fn shapes_and_labels(
         &self,
         indices: impl IntoIterator<Item = usize>,
-    ) -> (Vec<usize>, Vec<Boundary>) {
+    ) -> (Vec<usize>, Vec<Element>) {
         let mut indices: Vec<usize> = indices.into_iter().collect();
         indices.sort_unstable();
         indices
             .into_iter()
             .filter_map(|index| match self.elements.get(index)? {
-                Element::Boundary(boundary) => Some((index, boundary.clone())),
+                element @ (Element::Boundary(_) | Element::Text(_)) => {
+                    Some((index, element.clone()))
+                }
                 _ => None,
             })
             .unzip()
@@ -209,18 +232,22 @@ impl Cell {
         Some(self.replace(indices, remains.concat()))
     }
 
-    pub fn restore(&mut self, replacement: Replacement) {
+    pub fn restore(&mut self, replacement: Replacement) -> Vec<Element> {
         let kept = self.elements.len().saturating_sub(replacement.added);
-        self.elements.truncate(kept);
+        let added = self.elements.split_off(kept);
         self.add_elements(replacement.indices, replacement.elements);
+        added
     }
 
-    pub fn replace(&mut self, mut indices: Vec<usize>, boundaries: Vec<Boundary>) -> Replacement {
+    pub fn replace<E: Into<Element>>(
+        &mut self,
+        mut indices: Vec<usize>,
+        new: Vec<E>,
+    ) -> Replacement {
         indices.sort_unstable_by(|a, b| b.cmp(a));
         let elements = self.remove_elements(indices.iter().copied());
-        let added = boundaries.len();
-        self.elements
-            .extend(boundaries.into_iter().map(Element::Boundary));
+        let added = new.len();
+        self.elements.extend(new.into_iter().map(Into::into));
         Replacement {
             indices,
             elements,
@@ -462,6 +489,74 @@ mod tests {
         assert_eq!(areas(&after, 12), [100, 600]);
         assert_eq!(after.change_layer(0..2, 12), None);
         assert_restores(&before, after, replacement);
+    }
+
+    fn label(name: &str, x: i32, y: i32) -> Element {
+        Element::Text(Text {
+            layer: LAYER,
+            text: name.into(),
+            position: Point::new(x, y),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn labels_turn_and_change_layer_with_the_polygons() {
+        let mut cell = cell([rect(LAYER, 0, 0, 40, 20)]);
+        cell.elements.push(label("A", 10, 5));
+        cell.turn(0..2, Turn::LeftToRight, 5).unwrap();
+        assert_eq!(cell.elements[1], label("A", 30, 5));
+        cell.change_layer(0..2, 12).unwrap();
+        assert!(cell.elements.iter().all(|e| e.layer() == Some(12)));
+    }
+
+    #[test]
+    fn turning_a_label_on_its_own_changes_nothing() {
+        let mut cell = cell([]);
+        cell.elements.push(label("A", 10, 5));
+        assert_eq!(cell.turn([0], Turn::Clockwise, 5), None);
+    }
+
+    #[test]
+    fn renaming_a_label_can_be_undone_and_repeated() {
+        let mut before = cell([rect(LAYER, 0, 0, 10, 10)]);
+        before.elements.insert(0, label("A", 10, 5));
+        let mut after = before.clone();
+        let replacement = after.rename_label(0, "B").unwrap();
+        assert_eq!(after.elements[1], label("B", 10, 5));
+        assert_eq!(after.clone().rename_label(1, "B"), None);
+        assert_eq!(after.clone().rename_label(0, "B"), None);
+
+        let renamed = after.clone();
+        let indices = replacement.indices.clone();
+        let added = after.restore(replacement);
+        assert_eq!(after, before);
+        after.replace(indices, added);
+        assert_eq!(after, renamed);
+    }
+
+    #[test]
+    fn resizing_keeps_the_lower_left_corner() {
+        let before = cell([rect(LAYER, 10, 20, 40, 50)]);
+        let mut after = before.clone();
+        let replacement = after.resize(0, 65, 25).unwrap();
+        assert_eq!(after, cell([rect(LAYER, 10, 20, 75, 45)]));
+        assert_eq!(after.resize(0, 65, 25), None);
+        assert_restores(&before, after, replacement);
+    }
+
+    #[test]
+    fn only_rectangles_with_a_size_can_be_resized() {
+        let mut corner = rect(LAYER, 0, 0, 10, 10);
+        corner.coordinates[2] = Point::new(20, 10);
+        assert_eq!(cell([corner]).resize(0, 5, 5), None);
+        let mut square = cell([rect(LAYER, 0, 0, 10, 10)]);
+        assert_eq!(square.resize(0, 0, 5), None);
+        assert_eq!(square.resize(0, 5, -5), None);
+        assert_eq!(
+            cell([rect(LAYER, 10, 0, 20, 5)]).resize(0, i32::MAX, 5),
+            None
+        );
     }
 
     #[test]

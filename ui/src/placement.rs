@@ -1,6 +1,6 @@
 use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
 
-use gds::{Boundary, Edge, EdgeRelation, Point, Replacement, RuleFile};
+use gds::{Boundary, Edge, EdgeRelation, Element, Point, Rect, Replacement, RuleFile, Text};
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, IntoElement, Pixels, Render, Styled, Task, Window,
     canvas, point, px, rgb,
@@ -46,6 +46,30 @@ impl Edit {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct Carried {
+    pub elements: Vec<Element>,
+    pub anchor: Point,
+}
+
+impl Carried {
+    pub fn by_the_middle(elements: Vec<Element>) -> Option<Self> {
+        let points = elements.iter().flat_map(|element| element.points());
+        let Rect { min, max } = Rect::around(points.copied())?;
+        let middle = |a: i32, b: i32| ((i64::from(a) + i64::from(b)) / 2) as i32;
+        let anchor = Point::new(middle(min.x, max.x), middle(min.y, max.y));
+        Some(Self { elements, anchor })
+    }
+
+    pub fn moved(mut self, mouse: Point, snap_step: i64) -> Vec<Element> {
+        let offset = grid::snap(mouse - self.anchor, snap_step);
+        for element in &mut self.elements {
+            element.translate(offset);
+        }
+        self.elements
+    }
+}
+
 #[derive(Clone)]
 pub enum Placement {
     Draw {
@@ -53,10 +77,7 @@ pub enum Placement {
         layer: i16,
         anchor: Point,
     },
-    Move {
-        boundaries: Vec<Boundary>,
-        anchor: Point,
-    },
+    Move(Carried),
     Stretch {
         boundary: Boundary,
         side: Edge,
@@ -85,16 +106,14 @@ impl Placement {
             )
             .into_iter()
             .collect(),
-            Self::Move {
-                mut boundaries,
-                anchor,
-            } => {
-                let offset = grid::snap(mouse - anchor, snap_step);
-                for boundary in &mut boundaries {
-                    boundary.translate(offset);
-                }
-                boundaries
-            }
+            Self::Move(carried) => carried
+                .moved(mouse, snap_step)
+                .into_iter()
+                .filter_map(|element| match element {
+                    Element::Boundary(boundary) => Some(boundary),
+                    _ => None,
+                })
+                .collect(),
             Self::Stretch {
                 boundary,
                 side,
@@ -120,13 +139,36 @@ impl Preview {
         Some(self.placement.clone().shapes(mouse, self.snap_step, square))
     }
 
-    fn paint(self, window: &mut Window, failed: bool) {
+    fn labels(&self, vp: &Viewport, window: &Window) -> Vec<Text> {
+        let Placement::Move(carried) = &self.placement else {
+            return vec![];
+        };
+        let labels = Carried {
+            elements: carried
+                .elements
+                .iter()
+                .filter(|element| matches!(element, Element::Text(_)))
+                .cloned()
+                .collect(),
+            anchor: carried.anchor,
+        };
+        labels
+            .moved(vp.screen_to_cell(window.mouse_position()), self.snap_step)
+            .into_iter()
+            .filter_map(|element| match element {
+                Element::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn paint(self, window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, failed: bool) {
         let Some((vp, shapes)) = self.viewport.get().zip(self.shapes(window)) else {
             return;
         };
         let selected = matches!(
             self.placement,
-            Placement::Move { .. } | Placement::Stretch { .. }
+            Placement::Move(_) | Placement::Stretch { .. }
         );
         let erasing = matches!(
             self.placement,
@@ -145,6 +187,8 @@ impl Preview {
             (false, false) => None,
         };
         painter::paint_placement(window, &vp, &shapes, &self.highlighted_layers, outline);
+        let labels = self.labels(&vp, window);
+        labels::paint_moving(window, cx, bounds, &vp, &labels);
     }
 }
 
@@ -290,7 +334,7 @@ impl Render for PlacementPreview {
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 if let Some(preview) = preview {
-                    preview.paint(window, !violations.is_empty());
+                    preview.paint(window, cx, bounds, !violations.is_empty());
                 }
                 let (mouse, straight) = (window.mouse_position(), window.modifiers().shift);
                 let cell_view = cell_view.read(cx);
@@ -360,13 +404,27 @@ mod tests {
             let corner = Point::new(x, y);
             Boundary::rectangle(11, corner, corner + Point::new(10, 10)).unwrap()
         };
-        let placement = Placement::Move {
-            boundaries: vec![rectangle(3, 4), rectangle(50, 60)],
+        let placement = Placement::Move(Carried {
+            elements: vec![rectangle(3, 4).into(), rectangle(50, 60).into()],
             anchor: Point::new(5, 5),
-        };
+        });
         assert_eq!(
             placement.shapes(Point::new(31, 4), 25, false),
             [rectangle(28, 4), rectangle(75, 60)]
         );
+    }
+    #[test]
+    fn copies_are_carried_by_their_middle() {
+        let label = Text {
+            position: Point::new(30, 40),
+            ..Default::default()
+        };
+        let square = Boundary::rectangle(11, Point::new(0, 0), Point::new(10, 10)).unwrap();
+        let carried = Carried::by_the_middle(vec![square.into(), label.into()]).unwrap();
+        assert_eq!(carried.anchor, Point::new(15, 20));
+        let moved = carried.moved(Point::new(66, 20), 25);
+        assert_eq!(moved[0].points()[0], Point::new(50, 0));
+        assert_eq!(moved[1].points(), [Point::new(80, 40)]);
+        assert!(Carried::by_the_middle(vec![]).is_none());
     }
 }

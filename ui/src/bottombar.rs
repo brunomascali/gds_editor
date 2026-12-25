@@ -62,11 +62,12 @@ fn items(texts: impl IntoIterator<Item = String>) -> impl IntoElement {
 }
 
 fn tool_text(tool: Tool, draw_mode: DrawMode, active_layer: Option<i16>) -> String {
-    if tool != Tool::Draw {
-        return format!("Tool: {tool:?}");
-    }
-    let Some(layer) = active_layer else {
-        return "Select a layer to draw on".to_string();
+    let layer = match (tool, active_layer) {
+        (Tool::Draw, None) => return "Select a layer to draw on".to_string(),
+        (Tool::Label, None) => return "Tool: Label on the polygon you click".to_string(),
+        (Tool::Label, Some(layer)) => return format!("Tool: Label on {}", layers::name(layer)),
+        (Tool::Draw, Some(layer)) => layer,
+        _ => return format!("Tool: {tool:?}"),
     };
     let preposition = match draw_mode {
         DrawMode::Draw => "on",

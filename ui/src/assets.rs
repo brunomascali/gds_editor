@@ -21,7 +21,9 @@ icon_assets!(
         RotateCw,
         FlipHorizontal2,
         FlipVertical2,
-        Layers
+        Layers,
+        Redo2,
+        Type
     ]
 );
 
@@ -58,6 +60,8 @@ mod tests {
             IconName::SquaresUnite,
             IconName::Eraser,
             IconName::Ruler,
+            IconName::Redo2,
+            IconName::Type,
             IconName::Trash,
             IconName::Play,
             IconName::Undo2,

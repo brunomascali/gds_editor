@@ -22,12 +22,13 @@ pub enum Tool {
     Select,
     Move,
     Draw,
+    Label,
     Ruler,
 }
 
 impl Tool {
     pub fn places_points(self) -> bool {
-        matches!(self, Self::Draw | Self::Ruler)
+        matches!(self, Self::Draw | Self::Label | Self::Ruler)
     }
 }
 
@@ -185,6 +186,7 @@ impl Render for Toolbar {
         let cell_view = self.cell_view.read(cx);
         let has_selection = cell_view.selected_count() > 0;
         let can_undo = cell_view.can_undo();
+        let can_redo = cell_view.can_redo();
         let locked = cell_view.is_locked();
 
         div()
@@ -218,6 +220,14 @@ impl Render for Toolbar {
                     ).disabled(locked))
                     .child(self.draw_button(cx).disabled(locked))
                     .child(self.tool_button(
+                        "tool-label",
+                        "Label",
+                        IconName::Type,
+                        "Click where a new label goes, or click a label to rename it (Enter confirms, Esc cancels)",
+                        Tool::Label,
+                        cx,
+                    ).disabled(locked))
+                    .child(self.tool_button(
                         "tool-ruler",
                         "Ruler",
                         IconName::Ruler,
@@ -235,6 +245,16 @@ impl Render for Toolbar {
                             |view, cx| view.undo(cx),
                         )
                         .disabled(!can_undo),
+                    )
+                    .child(
+                        self.action_button(
+                            "redo",
+                            "Redo",
+                            IconName::Redo2,
+                            "Repeat what was undone (Ctrl+Shift+Z)",
+                            |view, cx| view.redo(cx),
+                        )
+                        .disabled(!can_redo),
                     )
                     .child(
                         self.action_button(

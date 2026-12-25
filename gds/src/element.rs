@@ -106,6 +106,33 @@ impl Boundary {
         })
     }
 
+    pub fn is_rectangle(&self) -> bool {
+        let edges = self.edges();
+        edges.len() == 4 && edges.iter().all(|edge| edge.orientation().is_some())
+    }
+
+    pub fn resized(&self, width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 || !self.is_rectangle() {
+            return None;
+        }
+        let min = self.lower_left()?;
+        let (right, top) = (min.x.checked_add(width)?, min.y.checked_add(height)?);
+        let coordinates = self
+            .coordinates
+            .iter()
+            .map(|p| {
+                Point::new(
+                    if p.x == min.x { min.x } else { right },
+                    if p.y == min.y { min.y } else { top },
+                )
+            })
+            .collect();
+        Some(Self {
+            coordinates,
+            ..self.clone()
+        })
+    }
+
     pub fn contains(&self, p: Point) -> bool {
         let pts = &self.coordinates;
         if pts.len() < 3 {
@@ -239,7 +266,56 @@ fn continues_straight(previous: Point, vertex: Point, next: Point) -> bool {
     ax * by == ay * bx && ax * bx + ay * by > 0
 }
 
+impl From<Boundary> for Element {
+    fn from(boundary: Boundary) -> Self {
+        Self::Boundary(boundary)
+    }
+}
+
+impl From<Text> for Element {
+    fn from(text: Text) -> Self {
+        Self::Text(text)
+    }
+}
+
 impl Element {
+    pub fn layer(&self) -> Option<i16> {
+        match self {
+            Element::Boundary(boundary) => Some(boundary.layer),
+            Element::Path(path) => Some(path.layer),
+            Element::Text(text) => Some(text.layer),
+            Element::SRef(_) => None,
+        }
+    }
+
+    pub(crate) fn on_layer(mut self, new: i16) -> Self {
+        match &mut self {
+            Element::Boundary(Boundary { layer, .. })
+            | Element::Path(Path { layer, .. })
+            | Element::Text(Text { layer, .. }) => *layer = new,
+            Element::SRef(_) => {}
+        }
+        self
+    }
+
+    pub fn points(&self) -> &[Point] {
+        match self {
+            Element::Boundary(boundary) => &boundary.coordinates,
+            Element::Path(path) => &path.coordinates,
+            Element::SRef(sref) => std::slice::from_ref(&sref.position),
+            Element::Text(text) => std::slice::from_ref(&text.position),
+        }
+    }
+
+    pub(crate) fn points_mut(&mut self) -> &mut [Point] {
+        match self {
+            Element::Boundary(boundary) => &mut boundary.coordinates,
+            Element::Path(path) => &mut path.coordinates,
+            Element::SRef(sref) => std::slice::from_mut(&mut sref.position),
+            Element::Text(text) => std::slice::from_mut(&mut text.position),
+        }
+    }
+
     pub fn translate(&mut self, offset: Point) {
         match self {
             Element::Boundary(boundary) => boundary.translate(offset),

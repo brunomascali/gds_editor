@@ -1,24 +1,179 @@
-use gds::{Boundary, Cell, Element, Point};
+use gds::{Boundary, Cell, Element, Point, Rect, Text};
 use gpui_kit::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Window, component::ActiveTheme,
-    div, px, rgb,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Render, SharedString, Styled, Window,
+    component::{
+        ActiveTheme, Sizable,
+        input::{Input, InputEvent, InputState},
+    },
+    div,
+    prelude::FluentBuilder,
+    px, rgb,
 };
 
 use crate::{
     cell_view::CellView,
     colors, layers,
-    units::{format_area, format_length},
+    units::{format_area, format_length, format_microns, parse_length},
 };
+
+const INPUT_WIDTH_PX: f32 = 124.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Text,
+    X,
+    Y,
+    Width,
+    Height,
+}
+
+impl Field {
+    const ALL: [Self; 5] = [Self::Text, Self::X, Self::Y, Self::Width, Self::Height];
+}
+
+#[derive(Debug, PartialEq)]
+enum Value {
+    Shown(String),
+    Typed(Field, String),
+}
+
+struct FieldInput {
+    field: Field,
+    state: Entity<InputState>,
+    value: String,
+    untouched: SharedString,
+}
 
 pub struct Properties {
     cell_view: Entity<CellView>,
+    inputs: Vec<FieldInput>,
+    subject: Option<(String, usize)>,
 }
 
 impl Properties {
-    pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self { cell_view }
+    pub fn new(cell_view: Entity<CellView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_in(&cell_view, window, |this, _, window, cx| {
+            this.sync(window, cx);
+            cx.notify();
+        })
+        .detach();
+        let inputs =
+            Field::ALL
+                .map(|field| {
+                    let state = cx.new(|cx| InputState::new(window, cx));
+                    cx.subscribe_in(&state, window, move |this, state, event, window, cx| {
+                        match event {
+                            InputEvent::Focus => {
+                                state.update(cx, |state, cx| state.select_all(window, cx));
+                            }
+                            InputEvent::PressEnter { .. } => {
+                                this.commit(field, window, cx);
+                                this.cell_view.read(cx).focus_handle().focus(window, cx);
+                            }
+                            InputEvent::Blur => this.commit(field, window, cx),
+                            InputEvent::Change => {}
+                        }
+                    })
+                    .detach();
+                    FieldInput {
+                        field,
+                        state,
+                        value: String::new(),
+                        untouched: SharedString::default(),
+                    }
+                })
+                .into();
+        Self {
+            cell_view,
+            inputs,
+            subject: None,
+        }
     }
+
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cell_view = self.cell_view.read(cx);
+        let db_unit = cell_view.db_unit(cx);
+        let selected = cell_view.selected_element(cx);
+        let subject = selected.map(|(index, _)| (cell_view.current_cell().to_string(), index));
+        let values: Vec<(Field, String)> = selected
+            .map(|(_, element)| element_properties(element, db_unit))
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, value)| match value {
+                Value::Typed(field, text) => Some((field, text)),
+                Value::Shown(_) => None,
+            })
+            .collect();
+        let is_new = subject != self.subject;
+        self.subject = subject;
+        for (field, value) in values {
+            for input in self.inputs.iter_mut().filter(|input| input.field == field) {
+                if is_new || input.value != value {
+                    input.value = value.clone();
+                    set_text(&input.state, &value, window, cx);
+                    input.untouched = input.state.read(cx).value();
+                }
+            }
+        }
+    }
+
+    fn commit(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.inputs.iter().find(|input| input.field == field) else {
+            return;
+        };
+        let typed = input.state.read(cx).value();
+        if self.subject.is_none() || typed == input.untouched {
+            return;
+        }
+        set_text(&input.state, &input.value, window, cx);
+        self.cell_view.update(cx, |view, cx| {
+            if field == Field::Text {
+                return view.rename_selected(&typed, cx);
+            }
+            let Some(length) = parse_length(&typed, view.db_unit(cx)) else {
+                return;
+            };
+            match field {
+                Field::Text => {}
+                Field::X => view.set_position(Some(length), None, cx),
+                Field::Y => view.set_position(None, Some(length), cx),
+                Field::Width => view.set_size(Some(length), None, cx),
+                Field::Height => view.set_size(None, Some(length), cx),
+            }
+        });
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in &self.inputs {
+            set_text(&input.state, &input.value, window, cx);
+        }
+        self.cell_view.read(cx).focus_handle().focus(window, cx);
+    }
+
+    fn input(&self, field: Field, locked: bool) -> impl IntoElement + use<> {
+        let input = self.inputs.iter().find(|input| input.field == field);
+        div()
+            .flex_shrink_0()
+            .w(px(INPUT_WIDTH_PX))
+            .children(input.map(|input| {
+                Input::new(&input.state)
+                    .small()
+                    .disabled(locked)
+                    .when(field != Field::Text, |input| input.suffix("µm"))
+            }))
+    }
+}
+
+fn set_text(
+    state: &Entity<InputState>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut Context<Properties>,
+) {
+    state.update(cx, |state, cx| {
+        state.set_value(text.to_string(), window, cx)
+    });
 }
 
 impl Render for Properties {
@@ -31,36 +186,69 @@ impl Render for Properties {
             .flex()
             .flex_col()
             .gap_2()
-            .text_size(px(13.));
+            .text_size(px(13.))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.cancel(window, cx);
+                }
+            }));
 
         let db_unit = cell_view.db_unit(cx);
-        let properties = match (cell_view.selected_boundary(cx), cell_view.selected_count()) {
-            (Some(boundary), _) => boundary_properties(boundary, db_unit).to_vec(),
+        let locked = cell_view.is_locked();
+        let properties = match (cell_view.selected_element(cx), cell_view.selected_count()) {
+            (Some((_, element)), _) => element_properties(element, db_unit),
             (None, 0) => {
                 cell_properties(cell_view.get_cell(cx), cell_view.expanded_cell(), db_unit)
+                    .into_iter()
+                    .map(|(label, value)| (label, Value::Shown(value)))
+                    .collect()
             }
-            (None, count) => {
+            (None, _) => {
                 return content
                     .text_color(muted)
-                    .child(format!("{count} polygons selected"));
+                    .child(selection_text(&cell_view.selected_elements(cx)));
             }
         };
 
         content.children(properties.into_iter().map(|(label, value)| {
-            div()
+            let row = div()
                 .flex()
+                .items_center()
                 .justify_between()
                 .gap_2()
-                .child(div().flex_shrink_0().text_color(muted).child(label))
-                .child(
+                .child(div().flex_shrink_0().text_color(muted).child(label));
+            match value {
+                Value::Typed(field, _) => row.child(self.input(field, locked)),
+                Value::Shown(value) => row.child(
                     div()
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(colors::SELECTION))
                         .child(value),
-                )
+                ),
+            }
         }))
     }
+}
+
+fn selection_text(elements: &[Element]) -> String {
+    let labels = elements
+        .iter()
+        .filter(|element| matches!(element, Element::Text(_)))
+        .count();
+    let count = |count: usize, name: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {name}")),
+        _ => Some(format!("{count} {name}s")),
+    };
+    let parts: Vec<String> = [
+        count(elements.len() - labels, "polygon"),
+        count(labels, "label"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!("{} selected", parts.join(" and "))
 }
 
 fn cell_properties(cell: &Cell, expanded: &Cell, db_unit: f64) -> Vec<(&'static str, String)> {
@@ -110,15 +298,54 @@ fn cell_size(cell: &Cell) -> Option<(f64, f64)> {
     Some((span(|p| p.x)?, span(|p| p.y)?))
 }
 
-fn boundary_properties(boundary: &Boundary, db_unit: f64) -> [(&'static str, String); 5] {
-    let origin = boundary.lower_left().unwrap_or_default();
+fn element_properties(element: &Element, db_unit: f64) -> Vec<(&'static str, Value)> {
+    match element {
+        Element::Boundary(boundary) => boundary_properties(boundary, db_unit),
+        Element::Text(text) => label_properties(text, db_unit),
+        Element::Path(_) | Element::SRef(_) => vec![],
+    }
+}
+
+fn position_properties(origin: Point, db_unit: f64) -> [(&'static str, Value); 2] {
+    let microns = |length: i32| format_microns(length.into(), db_unit);
     [
-        ("Layer", layers::name(boundary.layer)),
-        ("X", format_length(origin.x as f64, db_unit)),
-        ("Y", format_length(origin.y as f64, db_unit)),
-        ("Area", format_area(boundary.area(), db_unit)),
-        ("Perimeter", format_length(boundary.perimeter(), db_unit)),
+        ("X", Value::Typed(Field::X, microns(origin.x))),
+        ("Y", Value::Typed(Field::Y, microns(origin.y))),
     ]
+}
+
+fn boundary_properties(boundary: &Boundary, db_unit: f64) -> Vec<(&'static str, Value)> {
+    let Rect { min, max } = Rect::around(boundary.coordinates.iter().copied()).unwrap_or_default();
+    let resizable = boundary.is_rectangle();
+    let size = |field, min: i32, max: i32| {
+        let length = f64::from(max) - f64::from(min);
+        if resizable {
+            Value::Typed(field, format_microns(length, db_unit))
+        } else {
+            Value::Shown(format_length(length, db_unit))
+        }
+    };
+    let mut properties = vec![("Layer", Value::Shown(layers::name(boundary.layer)))];
+    properties.extend(position_properties(min, db_unit));
+    properties.extend([
+        ("Width", size(Field::Width, min.x, max.x)),
+        ("Height", size(Field::Height, min.y, max.y)),
+        ("Area", Value::Shown(format_area(boundary.area(), db_unit))),
+        (
+            "Perimeter",
+            Value::Shown(format_length(boundary.perimeter(), db_unit)),
+        ),
+    ]);
+    properties
+}
+
+fn label_properties(text: &Text, db_unit: f64) -> Vec<(&'static str, Value)> {
+    let mut properties = vec![
+        ("Text", Value::Typed(Field::Text, text.text.clone())),
+        ("Layer", Value::Shown(layers::name(text.layer))),
+    ];
+    properties.extend(position_properties(text.position, db_unit));
+    properties
 }
 
 #[cfg(test)]
@@ -201,15 +428,46 @@ mod tests {
             ],
             ..Default::default()
         };
+        let shown = |text: &str| Value::Shown(text.into());
+        let typed = |field, text: &str| Value::Typed(field, text.into());
         assert_eq!(
-            boundary_properties(&boundary, 1e-10).map(|(_, value)| value),
+            boundary_properties(&boundary, 1e-10),
             [
-                layers::name(10).as_str(),
-                "0.0100 µm",
-                "-0.0250 µm",
-                "0.004225 µm²",
-                "0.2600 µm"
+                ("Layer", shown(&layers::name(10))),
+                ("X", typed(Field::X, "0.0100")),
+                ("Y", typed(Field::Y, "-0.0250")),
+                ("Width", typed(Field::Width, "0.0650")),
+                ("Height", typed(Field::Height, "0.0650")),
+                ("Area", shown("0.004225 µm²")),
+                ("Perimeter", shown("0.2600 µm")),
             ]
+        );
+    }
+
+    #[test]
+    fn only_rectangles_can_be_given_a_size() {
+        let triangle = Boundary {
+            coordinates: vec![Point::new(0, 0), Point::new(500, 0), Point::new(0, 250)],
+            ..Default::default()
+        };
+        let properties = boundary_properties(&triangle, 1e-10);
+        assert_eq!(properties[3], ("Width", Value::Shown("0.0500 µm".into())));
+        assert_eq!(properties[4], ("Height", Value::Shown("0.0250 µm".into())));
+    }
+
+    #[test]
+    fn the_selection_names_what_is_in_it() {
+        let polygon = Element::from(Boundary::default());
+        let label = Element::from(Text::default());
+        let text = |elements: &[&Element]| {
+            let elements: Vec<Element> = elements.iter().copied().cloned().collect();
+            selection_text(&elements)
+        };
+        assert_eq!(text(&[&polygon, &polygon]), "2 polygons selected");
+        assert_eq!(text(&[&label, &label]), "2 labels selected");
+        assert_eq!(
+            text(&[&polygon, &label, &polygon]),
+            "2 polygons and 1 label selected"
         );
     }
 }

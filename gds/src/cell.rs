@@ -14,15 +14,7 @@ pub struct Cell {
 
 impl Cell {
     pub fn layers(&self) -> BTreeSet<i16> {
-        self.elements
-            .iter()
-            .filter_map(|element| match element {
-                Element::Boundary(boundary) => Some(boundary.layer),
-                Element::Path(path) => Some(path.layer),
-                Element::Text(text) => Some(text.layer),
-                Element::SRef(_) => None,
-            })
-            .collect()
+        self.elements.iter().filter_map(Element::layer).collect()
     }
 
     pub fn boundaries_on(&self, layer: i16) -> impl Iterator<Item = (usize, &Boundary)> {
@@ -45,18 +37,16 @@ impl Cell {
             })
     }
 
-    pub fn boundaries_inside(&self, area: &Rect) -> impl Iterator<Item = (usize, &Boundary)> {
+    pub fn shapes_and_labels_inside(&self, area: &Rect) -> impl Iterator<Item = (usize, &Element)> {
         let is_inside = |p: &Point| {
             (area.min.x..=area.max.x).contains(&p.x) && (area.min.y..=area.max.y).contains(&p.y)
         };
         self.elements
             .iter()
             .enumerate()
-            .filter_map(move |(i, element)| match element {
-                Element::Boundary(boundary) if boundary.coordinates.iter().all(is_inside) => {
-                    Some((i, boundary))
-                }
-                _ => None,
+            .filter(move |(_, element)| {
+                matches!(element, Element::Boundary(_) | Element::Text(_))
+                    && element.points().iter().all(is_inside)
             })
     }
 
@@ -153,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn boundaries_inside_are_completely_covered_by_the_area() {
+    fn elements_inside_are_completely_covered_by_the_area() {
         let cell = cell(vec![
             rect(1, 0, 0, 10, 10),
             text("label"),
@@ -164,8 +154,11 @@ mod tests {
             min: Point::new(0, 0),
             max: Point::new(20, 20),
         };
-        let found: Vec<usize> = cell.boundaries_inside(&area).map(|(i, _)| i).collect();
-        assert_eq!(found, [0, 3]);
+        let found: Vec<usize> = cell
+            .shapes_and_labels_inside(&area)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(found, [0, 1, 3]);
     }
 
     #[test]

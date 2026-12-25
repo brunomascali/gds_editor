@@ -155,7 +155,7 @@ impl Render for SelectionBar {
                             self.button(
                                 "copy-selection",
                                 IconName::Copy,
-                                "Copy the selection, then click where it goes (Esc cancels)",
+                                "Copy the selection, then click where it goes (Ctrl+C, Ctrl+V)",
                                 |view, cx| view.copy_selection(cx),
                             )
                             .label("Copy")

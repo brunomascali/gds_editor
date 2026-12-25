@@ -9,6 +9,7 @@ mod expanded;
 mod filepicker;
 mod gpu;
 mod grid;
+mod label_editor;
 mod labels;
 mod layers;
 mod leftmenu;
@@ -37,6 +38,7 @@ use gpui_kit::{
 
 use gpui_kit::component::{h_resizable, resizable_panel};
 
+use crate::label_editor::LabelEditor;
 use crate::leftmenu::LeftMenu;
 use crate::leftmenu::cell_selector::CellSelector;
 use crate::leftmenu::drc_panel::DrcPanel;
@@ -56,6 +58,7 @@ struct Root {
     cell_view: Entity<CellView>,
     placement_preview: Entity<PlacementPreview>,
     selection_bar: Entity<SelectionBar>,
+    label_editor: Entity<LabelEditor>,
     left_menu: Entity<LeftMenu>,
     right_menu: Entity<RightMenu>,
     bottom_bar: Entity<BottomBar>,
@@ -110,6 +113,7 @@ impl Render for Root {
                                     .overflow_hidden()
                                     .child(self.cell_view.clone().cached(filled.clone()))
                                     .child(self.placement_preview.clone())
+                                    .child(self.label_editor.clone())
                                     .child(self.selection_bar.clone()),
                             ),
                         )
@@ -159,13 +163,14 @@ fn main() {
                     let placement_preview =
                         cx.new(|cx| PlacementPreview::new(cell_view.clone(), cx));
                     let selection_bar = cx.new(|cx| SelectionBar::new(cell_view.clone(), cx));
+                    let label_editor = cx.new(|cx| LabelEditor::new(cell_view.clone(), window, cx));
                     let toolbar = cx.new(|cx| Toolbar::new(cell_view.clone(), cx));
 
                     let bottom_bar = cx.new(|cx| BottomBar::new(cell_view.clone(), cx));
 
                     let cell_selector =
                         cx.new(|cx| CellSelector::new(&library, cell_view.clone(), window, cx));
-                    let properties = cx.new(|cx| Properties::new(cell_view.clone(), cx));
+                    let properties = cx.new(|cx| Properties::new(cell_view.clone(), window, cx));
                     let drc_panel = cx.new(|cx| DrcPanel::new(cell_view.clone(), cx));
                     let left_menu = cx.new(|cx| {
                         LeftMenu::new(cell_view.clone(), cell_selector, properties, drc_panel, cx)
@@ -179,6 +184,7 @@ fn main() {
                         cell_view,
                         placement_preview,
                         selection_bar,
+                        label_editor,
                         left_menu,
                         right_menu,
                         bottom_bar,

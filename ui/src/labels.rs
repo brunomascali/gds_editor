@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use gds::{Element, Text};
+use gds::{Element, Text, Transform};
 use gpui_kit::{
-    App, Bounds, Hsla, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window, point, px,
-    rgb, size,
+    App, BorderStyle, Bounds, Hsla, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window,
+    outline, point, px, rgb, size,
 };
 
 use crate::{colors, painter::Overlay, viewport::Viewport};
@@ -12,12 +12,43 @@ const SIZE_PX: f32 = 12.0;
 const MIN_DRAWN_SIZE_PX: f32 = 4.0;
 const OFF_SCREEN_MARGIN_PX: f32 = 200.0;
 const SHADOW_OFFSET_PX: f32 = 1.0;
+const FRAME_MARGIN_PX: f32 = 3.0;
+const CENTERED: u16 = 0b0101;
 
 pub struct Label {
     pub position: Point<Pixels>,
     pub anchor: (f32, f32),
     pub text: String,
     pub color: Hsla,
+}
+
+pub fn new_label(cell: &gds::Cell, layer: i16, text: String, position: gds::Point) -> Text {
+    let magnification = cell.elements.iter().find_map(|element| match element {
+        Element::Text(text) => Some(text.transform.magnification),
+        _ => None,
+    });
+    Text {
+        layer,
+        text,
+        position,
+        presentation: CENTERED,
+        transform: Transform {
+            magnification: magnification.unwrap_or(1.),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+impl Label {
+    fn new(text: &Text, position: Point<Pixels>, color: Hsla) -> Self {
+        Self {
+            position,
+            anchor: text.anchor(),
+            text: text.text.replace(['\r', '\n'], " "),
+            color,
+        }
+    }
 }
 
 pub fn paint(
@@ -27,11 +58,15 @@ pub fn paint(
     vp: &Viewport,
     elements: &[Element],
     overlay: &Overlay,
-) {
+) -> Vec<(usize, Bounds<Pixels>)> {
+    let mut areas = vec![];
     if !overlay.show_labels {
-        return;
+        return areas;
     }
-    for text in visible_texts(elements, &overlay.hidden_layers) {
+    for (index, text) in visible_texts(elements, &overlay.hidden_layers) {
+        if overlay.lifted.contains(&index) {
+            continue;
+        }
         if is_too_small(text.transform.magnification, overlay.user_unit, vp.scale) {
             continue;
         }
@@ -44,29 +79,64 @@ pub fn paint(
         } else {
             rgb(colors::SELECTION)
         };
-        let label = Label {
-            position,
-            anchor: text.anchor(),
-            text: text.text.replace(['\r', '\n'], " "),
-            color: color.into(),
+        let label = Label::new(text, position, color.into());
+        let Some(area) = paint_label(window, cx, bounds, label) else {
+            continue;
         };
-        paint_label(window, cx, bounds, label);
+        let area = area.dilate(px(FRAME_MARGIN_PX));
+        if overlay.selected.contains(&index) {
+            paint_frame(window, area, rgb(colors::SELECTION).into());
+        } else if overlay.hovered == Some(index) {
+            paint_frame(window, area, colors::hover_color().into());
+        }
+        areas.push((index, area));
     }
+    areas
+}
+
+pub fn paint_moving(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    vp: &Viewport,
+    texts: &[Text],
+) {
+    let color = rgb(colors::SELECTION).into();
+    for text in texts {
+        let label = Label::new(text, vp.cell_to_screen(text.position), color);
+        if let Some(area) = paint_label(window, cx, bounds, label) {
+            paint_frame(window, area.dilate(px(FRAME_MARGIN_PX)), color);
+        }
+    }
+}
+
+fn paint_frame(window: &mut Window, area: Bounds<Pixels>, color: Hsla) {
+    window.paint_quad(outline(area, color, BorderStyle::Solid));
 }
 
 fn visible_texts<'a>(
     elements: &'a [Element],
     hidden_layers: &'a HashSet<i16>,
-) -> impl Iterator<Item = &'a Text> {
-    elements.iter().filter_map(|element| match element {
-        Element::Text(text) if !text.text.is_empty() && !hidden_layers.contains(&text.layer) => {
-            Some(text)
-        }
-        _ => None,
-    })
+) -> impl Iterator<Item = (usize, &'a Text)> {
+    elements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, element)| match element {
+            Element::Text(text)
+                if !text.text.is_empty() && !hidden_layers.contains(&text.layer) =>
+            {
+                Some((index, text))
+            }
+            _ => None,
+        })
 }
 
-pub fn paint_label(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, label: Label) {
+pub fn paint_label(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    label: Label,
+) -> Option<Bounds<Pixels>> {
     let Label {
         position,
         anchor,
@@ -96,7 +166,7 @@ pub fn paint_label(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, la
         size: size(label.width(), height),
     };
     if !area.intersects(&bounds) {
-        return;
+        return None;
     }
 
     let shadow = shape(rgb(colors::BACKGROUND).into(), window);
@@ -106,6 +176,7 @@ pub fn paint_label(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, la
             eprintln!("Error painting label {content}: {error}");
         }
     }
+    Some(area)
 }
 
 fn is_too_small(magnification: f64, user_unit: f64, scale: f32) -> bool {
@@ -164,8 +235,23 @@ mod tests {
         let elements = [text(11, "A1"), text(63, "note"), text(11, "")];
         let hidden = HashSet::from([63]);
         let shown: Vec<_> = visible_texts(&elements, &hidden)
-            .map(|text| text.text.as_str())
+            .map(|(index, text)| (index, text.text.as_str()))
             .collect();
-        assert_eq!(shown, ["A1"]);
+        assert_eq!(shown, [(0, "A1")]);
+    }
+
+    #[test]
+    fn a_new_label_is_centered_and_as_big_as_the_others() {
+        let mut cell = gds::Cell::default();
+        let position = gds::Point::new(25, 50);
+        let label = new_label(&cell, 11, "A".into(), position);
+        assert_eq!((label.anchor(), label.position), ((0.5, 0.5), position));
+        assert_eq!(label.transform.magnification, 1.);
+
+        let mut other = label.clone();
+        other.transform.magnification = 0.2;
+        cell.elements.push(other.into());
+        let label = new_label(&cell, 11, "B".into(), position);
+        assert_eq!(label.transform.magnification, 0.2);
     }
 }
