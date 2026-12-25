@@ -2,13 +2,13 @@ pub mod picker;
 pub mod recent;
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 use gpui_kit::{
-    App, AppContext, AsyncWindowContext, Entity, KeyBinding, PathPromptOptions, Result, Window,
-    actions,
+    App, Entity, KeyBinding, PathPromptOptions, Window, actions,
     component::{WindowExt, notification::Notification},
 };
 
@@ -24,91 +24,50 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub fn open(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
-    if !cell_view.read(cx).is_modified() {
-        return replace_file(cell_view, window, cx);
-    }
-    let name = file_name(cell_view.read(cx).path());
-    let cell_view = cell_view.clone();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let cell_view = cell_view.clone();
-        dialog
-            .title("Discard unsaved changes?")
-            .description(format!(
-                "{name} has changes that will be lost if you open another file."
-            ))
-            .show_cancel(true)
-            .ok_text("Discard and open")
-            .on_ok(move |_, window, cx| {
-                replace_file(&cell_view, window, cx);
-                true
-            })
-    });
-}
+type OnChoose = Rc<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
 
-fn replace_file(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
-    let start = cell_view.read(cx).path().to_path_buf();
-    let cell_view = cell_view.clone();
-    let show = move |library, path: PathBuf, _: &mut Window, cx: &mut App| {
-        recent::remember(&path);
-        cell_view.update(cx, |view, cx| view.open(library, path, cx));
-    };
-    choose_file(&start, Rc::new(show), window, cx);
-}
-
-pub type OnOpen = Rc<dyn Fn(gds::Library, PathBuf, &mut Window, &mut App)>;
-
-pub fn choose_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut App) {
+pub fn choose_files(start: &Path, on_choose: OnChoose, window: &mut Window, cx: &mut App) {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
-        multiple: false,
+        multiple: true,
         prompt: None,
     });
     let start = start.to_path_buf();
     window
         .spawn(cx, async move |cx| {
-            let path = match chosen.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Err(_)) => {
-                    let _ = cx.update(|window, cx| pick_file(&start, on_open, window, cx));
-                    return;
-                }
-                _ => None,
-            };
-            if let Some(path) = path {
-                load(on_open, path, cx).await;
-            }
+            let chosen = chosen.await;
+            let _ = cx.update(|window, cx| match chosen {
+                Ok(Ok(Some(paths))) => on_choose(paths, window, cx),
+                Ok(Err(_)) => pick(Purpose::Open, &start, on_choose, window, cx),
+                _ => {}
+            });
         })
         .detach();
 }
 
-fn pick_file(start: &Path, on_open: OnOpen, window: &mut Window, cx: &mut App) {
-    let open = move |path, window: &mut Window, cx: &mut App| {
-        open_path(path, on_open.clone(), window, cx);
-    };
-    picker::show(Purpose::Open, start, open, window, cx);
-}
-
-pub fn open_path(path: PathBuf, on_open: OnOpen, window: &mut Window, cx: &mut App) {
+pub fn choose_new_path(current: &Path, on_choose: OnChoose, window: &mut Window, cx: &mut App) {
+    let directory = std::path::absolute(current)
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let chosen = cx.prompt_for_new_path(&directory, Some(&file_name(current)));
+    let current = current.to_path_buf();
     window
-        .spawn(cx, async move |cx| load(on_open, path, cx).await)
+        .spawn(cx, async move |cx| {
+            let chosen = chosen.await;
+            let _ = cx.update(|window, cx| match chosen {
+                Ok(Ok(Some(path))) => on_choose(vec![path], window, cx),
+                Ok(Err(_)) => pick(Purpose::Save, &current, on_choose, window, cx),
+                _ => {}
+            });
+        })
         .detach();
 }
 
-async fn load(on_open: OnOpen, path: PathBuf, cx: &mut AsyncWindowContext) {
-    let library = cx
-        .background_spawn({
-            let path = path.clone();
-            async move { read_library(&path) }
-        })
-        .await;
-    match library {
-        Ok(library) => {
-            let _ = cx.update(|window, cx| on_open(library, path, window, cx));
-        }
-        Err(error) => show_error(cx, error),
-    }
+fn pick(purpose: Purpose, start: &Path, on_choose: OnChoose, window: &mut Window, cx: &mut App) {
+    let choose = move |path, window: &mut Window, cx: &mut App| on_choose(vec![path], window, cx);
+    picker::show(purpose, start, choose, window, cx);
 }
 
 pub fn read_library(path: &Path) -> Result<gds::Library, String> {
@@ -121,37 +80,10 @@ pub fn read_library(path: &Path) -> Result<gds::Library, String> {
 
 pub fn save(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
     let path = cell_view.read(cx).path().to_path_buf();
-    write(cell_view, path, window, cx);
+    save_to(cell_view, path, window, cx);
 }
 
-pub fn save_as(cell_view: &Entity<CellView>, window: &mut Window, cx: &mut App) {
-    let path = cell_view.read(cx).path();
-    let directory = std::path::absolute(path)
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .unwrap_or_default();
-    let chosen = cx.prompt_for_new_path(&directory, Some(&file_name(path)));
-    let cell_view = cell_view.clone();
-    window
-        .spawn(cx, async move |cx| match chosen.await {
-            Ok(Ok(Some(path))) => {
-                let _ = cx.update(|window, cx| write(&cell_view, path, window, cx));
-            }
-            Ok(Err(_)) => {
-                let _ = cx.update(|window, cx| {
-                    let start = cell_view.read(cx).path().to_path_buf();
-                    let save = move |path, window: &mut Window, cx: &mut App| {
-                        write(&cell_view, path, window, cx)
-                    };
-                    picker::show(Purpose::Save, &start, save, window, cx);
-                });
-            }
-            _ => {}
-        })
-        .detach();
-}
-
-fn write(cell_view: &Entity<CellView>, path: PathBuf, window: &mut Window, cx: &mut App) {
+pub fn save_to(cell_view: &Entity<CellView>, path: PathBuf, window: &mut Window, cx: &mut App) {
     let name = file_name(&path);
     let note = match cell_view.update(cx, |view, cx| view.save_to(path.clone(), cx)) {
         Ok(()) => {
@@ -163,15 +95,16 @@ fn write(cell_view: &Entity<CellView>, path: PathBuf, window: &mut Window, cx: &
     window.push_notification(note, cx);
 }
 
-fn show_error(cx: &mut AsyncWindowContext, message: String) {
-    let _ = cx.update(|window, cx| window.push_notification(Notification::error(message), cx));
-}
-
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
+}
+
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    let real = |path: &Path| fs::canonicalize(path).or_else(|_| std::path::absolute(path));
+    a == b || matches!((real(a), real(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]
@@ -182,5 +115,18 @@ mod tests {
     fn a_missing_file_gives_a_readable_error() {
         let error = read_library(Path::new("does-not-exist.gds")).unwrap_err();
         assert!(error.starts_with("Could not open does-not-exist.gds"));
+    }
+
+    #[test]
+    fn a_file_is_the_same_however_its_path_is_written() {
+        let path = Path::new("testdata/AND2_X1.gds");
+        let absolute = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        assert!(is_same_file(path, &absolute));
+        assert!(is_same_file(
+            path,
+            Path::new("testdata/../testdata/AND2_X1.gds")
+        ));
+        assert!(!is_same_file(path, Path::new("testdata/heartbeat.gds")));
+        assert!(!is_same_file(path, Path::new("new.gds")));
     }
 }

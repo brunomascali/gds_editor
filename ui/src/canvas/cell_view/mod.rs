@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-use gds::{Boundary, EdgeRelation, Element, Library, Netlist, Rect};
+use gds::{Boundary, EdgeRelation, Library, Netlist, Rect};
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Point, Task, Window,
 };
@@ -63,7 +63,6 @@ pub struct CellView {
     pointer: Entity<Pointer>,
     move_anchor: Option<gds::Point>,
     carried: Option<Carried>,
-    clipboard: Vec<Element>,
     label_edit: Option<LabelEdit>,
     draw_anchor: Option<gds::Point>,
     ruler_anchor: Option<gds::Point>,
@@ -135,7 +134,6 @@ impl CellView {
             pointer: cx.new(|_| Pointer::default()),
             move_anchor: None,
             carried: None,
-            clipboard: vec![],
             label_edit: None,
             draw_anchor: None,
             ruler_anchor: None,
@@ -222,25 +220,12 @@ impl CellView {
         cx.notify();
     }
 
-    pub fn open(&mut self, library: Library, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(name) = library.top_cell().map(|cell| cell.name.clone()) else {
-            return;
-        };
-        self.label_edit = None;
-        if library.db_unit != self.db_unit(cx) {
-            self.clipboard.clear();
-        }
-        self.library.update(cx, |current, cx| {
-            *current = library;
-            cx.notify();
-        });
-        self.show_cell(&name, cx);
-        self.history.clear();
-        self.undone.clear();
-        self.active_layer = None;
-        self.hidden_layers = HashSet::from(layers::HIDDEN_BY_DEFAULT);
-        self.path = path;
-        self.modified = false;
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        self.finish_label(cx);
+        self.cancel_edge_drag();
+        self.cancel_area_drag();
+        self.cancel_press();
+        self.mouse_left(cx);
     }
 
     pub fn path(&self) -> &Path {

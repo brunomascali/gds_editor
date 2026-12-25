@@ -24,13 +24,14 @@ use crate::{
     theme::colors,
 };
 
+const PROPERTIES: &str = "Properties";
+const DRC: &str = "DRC";
+
 pub struct LeftMenu {
     cell_view: Entity<CellView>,
     cell_selector: Entity<CellSelector>,
     properties: Entity<Properties>,
     drc_panel: Entity<DrcPanel>,
-    properties_open: bool,
-    drc_open: bool,
 }
 
 impl LeftMenu {
@@ -47,8 +48,6 @@ impl LeftMenu {
             cell_selector,
             properties,
             drc_panel,
-            properties_open: true,
-            drc_open: true,
         }
     }
 
@@ -78,33 +77,17 @@ impl Render for LeftMenu {
             .child(section::header().child(section::title("Cell")))
             .child(self.cell_selector.clone())
             .child(divider())
-            .child(section::header().child(section::collapsible_title(
-                "Properties",
-                self.properties_open,
-                cx.listener(|this, _, _, cx| {
-                    this.properties_open = !this.properties_open;
-                    cx.notify();
-                }),
-                cx,
-            )))
-            .when(self.properties_open, |menu| {
+            .child(section::header().child(section::collapsible_title(PROPERTIES, cx)))
+            .when(section::is_open(PROPERTIES, cx), |menu| {
                 menu.child(self.properties.clone())
             })
             .child(divider())
             .child(
                 section::header()
-                    .child(section::collapsible_title(
-                        "DRC",
-                        self.drc_open,
-                        cx.listener(|this, _, _, cx| {
-                            this.drc_open = !this.drc_open;
-                            cx.notify();
-                        }),
-                        cx,
-                    ))
+                    .child(section::collapsible_title(DRC, cx))
                     .child(self.run_drc_button(cx)),
             )
-            .when(self.drc_open, |menu| {
+            .when(section::is_open(DRC, cx), |menu| {
                 menu.child(div().flex_1().min_h_0().child(self.drc_panel.clone()))
             })
     }

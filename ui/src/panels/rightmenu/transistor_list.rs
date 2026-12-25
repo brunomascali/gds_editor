@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use crate::{canvas::cell_view::CellView, panels::section, theme::colors, units::format_microns};
 
+const TITLE: &str = "Transistors";
 const ROW_HEIGHT_PX: f32 = 26.;
 const NAME_WIDTH_PX: f32 = 46.;
 const KIND_WIDTH_PX: f32 = 50.;
@@ -19,16 +20,12 @@ const MIN_HEIGHT: f32 = 0.35;
 
 pub struct TransistorList {
     cell_view: Entity<CellView>,
-    open: bool,
 }
 
 impl TransistorList {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self {
-            cell_view,
-            open: true,
-        }
+        Self { cell_view }
     }
 }
 
@@ -125,15 +122,7 @@ impl Render for TransistorList {
             .text_color(rgb(colors::SELECTION))
             .child(
                 section::header()
-                    .child(section::collapsible_title(
-                        "Transistors",
-                        self.open,
-                        cx.listener(|this, _, _, cx| {
-                            this.open = !this.open;
-                            cx.notify();
-                        }),
-                        cx,
-                    ))
+                    .child(section::collapsible_title(TITLE, cx))
                     .when(found, |header| {
                         header.child(
                             div()
@@ -143,7 +132,7 @@ impl Render for TransistorList {
                         )
                     }),
             );
-        if !self.open {
+        if !section::is_open(TITLE, cx) {
             return content;
         }
         let Some(netlist) = netlist.filter(|_| found) else {

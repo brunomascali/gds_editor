@@ -2,16 +2,15 @@ use std::path::PathBuf;
 
 use gds::Library;
 use gpui_kit::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StyleRefinement, Styled, Window,
-    component::{h_resizable, resizable_panel},
+    AppContext, Context, Entity, IntoElement, ParentElement, Render, StyleRefinement, Styled,
+    Window,
+    component::{h_resizable, resizable::ResizableState, resizable_panel},
     div, px, rgb,
 };
 
 use crate::{
     canvas::{cell_view::CellView, label_editor::LabelEditor, selection_bar::SelectionBar},
     editing::placement::PlacementPreview,
-    files,
     panels::{
         bottombar::BottomBar,
         leftmenu::{
@@ -24,6 +23,7 @@ use crate::{
 };
 
 pub struct Editor {
+    split: Entity<ResizableState>,
     toolbar: Entity<Toolbar>,
     cell_view: Entity<CellView>,
     placement_preview: Entity<PlacementPreview>,
@@ -38,13 +38,13 @@ impl Editor {
     pub fn new(
         library: Library,
         path: PathBuf,
+        split: Entity<ResizableState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let library = cx.new(|_| library);
 
         let cell_view = cx.new(|cx| CellView::new(library.clone(), path, cx));
-        cell_view.update(cx, |view, cx| view.focus(window, cx));
 
         let placement_preview = cx.new(|cx| PlacementPreview::new(cell_view.clone(), cx));
         let selection_bar = cx.new(|cx| SelectionBar::new(cell_view.clone(), cx));
@@ -66,6 +66,7 @@ impl Editor {
             transistor_list,
         });
         Self {
+            split,
             toolbar,
             cell_view,
             placement_preview,
@@ -76,20 +77,14 @@ impl Editor {
             bottom_bar,
         }
     }
+
+    pub fn cell_view(&self) -> &Entity<CellView> {
+        &self.cell_view
+    }
 }
 
 impl Render for Editor {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let command = |command: fn(&Entity<CellView>, &mut Window, &mut App)| {
-            let cell_view = self.cell_view.clone();
-            move |window: &mut Window, cx: &mut App| command(&cell_view, window, cx)
-        };
-        let (open, save, save_as) = (
-            command(files::open),
-            command(files::save),
-            command(files::save_as),
-        );
-
         let filled = StyleRefinement::default().size_full();
         let toolbar_style = StyleRefinement::default()
             .w_full()
@@ -101,13 +96,11 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .bg(rgb(colors::BACKGROUND))
-            .on_action(move |_: &files::Open, window, cx| open(window, cx))
-            .on_action(move |_: &files::Save, window, cx| save(window, cx))
-            .on_action(move |_: &files::SaveAs, window, cx| save_as(window, cx))
             .child(self.toolbar.clone().cached(toolbar_style))
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("main-split")
+                        .with_state(&self.split)
                         .child(
                             resizable_panel()
                                 .size(px(240.))

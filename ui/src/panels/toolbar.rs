@@ -139,7 +139,6 @@ impl Render for Toolbar {
         let can_undo = cell_view.can_undo();
         let can_redo = cell_view.can_redo();
         let locked = cell_view.is_locked();
-        let title = menus::file_title(cell_view.path(), cell_view.is_modified());
 
         let tools = KitToolbar::new("cell-toolbar")
             .small()
@@ -238,17 +237,5 @@ impl Render for Toolbar {
             .child(menus::about_button())
             .child(divider())
             .child(tools)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pl_4()
-                    .pr_2()
-                    .truncate()
-                    .text_right()
-                    .text_size(px(12.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(title),
-            )
     }
 }

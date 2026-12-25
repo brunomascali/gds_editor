@@ -6,14 +6,14 @@ A GDSII layout editor with design rule checking, written in Rust with [gpui](htt
 
 ## Usage
 
-Run it from the `ui` folder, with or without a file to open:
+Run it from the `ui` folder, with or without files to open:
 
 ```sh
 cd ui
 cargo run --release -- testdata/AND2_X1.gds
 ```
 
-Without a file it starts with your recent files, or a few examples the first time.
+Each file opens in its own tab. Without a file it starts with your recent files, or a few examples the first time.
 
 Use the release build: the debug one is much slower on big layouts. On Linux it needs `libxcb` and `libxkbcommon` (with its X11 part).
 
@@ -21,6 +21,7 @@ The GPU is used when there is one, including on WSL.
 
 ## Features
 
+- **Tabs:** work on several layouts at once, each with its own zoom, undo history and DRC results. Copy in one and paste in another.
 - **Edit:** move, draw, merge and erase polygons, drag an edge to resize, or type an exact position and size. Everything snaps to a 2.5 nm grid.
 - **Labels:** add, move and rename them.
 - **Nets:** click a wire with the Net tool to light up everything connected to it, through contacts and vias. Click again for the wire below.
@@ -36,9 +37,11 @@ The GPU is used when there is one, including on WSL.
 | Action | Input |
 | --- | --- |
 | Open / save / save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| New tab / close tab | `Ctrl+T` / `Ctrl+W` or middle click |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Select / move / draw / label / ruler / net tool | `S` / `M` / `D` / `L` / `R` / `N` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
-| Copy / paste | `Ctrl+C` / `Ctrl+V` |
+| Copy / paste, also between tabs | `Ctrl+C` / `Ctrl+V` |
 | Rename a label | double-click |
 | Select / add to selection | click / `Shift`+click |
 | Select an area | drag with the Select tool |

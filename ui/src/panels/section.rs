@@ -1,6 +1,8 @@
+use std::collections::HashSet;
+
 use gpui_kit::{
-    App, ClickEvent, Div, FontWeight, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window,
+    App, BorrowAppContext, Context, Div, FontWeight, Global, InteractiveElement, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled,
     assets::IconName,
     component::{ActiveTheme, Icon, Sizable},
     div, px, rgb,
@@ -9,6 +11,24 @@ use gpui_kit::{
 use crate::theme::colors;
 
 const HEADER_HEIGHT_PX: f32 = 36.;
+
+#[derive(Default)]
+struct ClosedSections(HashSet<&'static str>);
+
+impl Global for ClosedSections {}
+
+pub fn is_open(name: &str, cx: &App) -> bool {
+    cx.try_global::<ClosedSections>()
+        .is_none_or(|closed| !closed.0.contains(name))
+}
+
+fn toggle(name: &'static str, cx: &mut App) {
+    cx.update_default_global(|closed: &mut ClosedSections, _| {
+        if !closed.0.remove(name) {
+            closed.0.insert(name);
+        }
+    });
+}
 
 pub fn header() -> Div {
     div()
@@ -30,13 +50,8 @@ pub fn title(name: &'static str) -> Div {
         .child(name)
 }
 
-pub fn collapsible_title(
-    name: &'static str,
-    open: bool,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Stateful<Div> {
-    let chevron = if open {
+pub fn collapsible_title<V: 'static>(name: &'static str, cx: &Context<V>) -> Stateful<Div> {
+    let chevron = if is_open(name, cx) {
         IconName::ChevronDown
     } else {
         IconName::ChevronRight
@@ -47,7 +62,10 @@ pub fn collapsible_title(
         .items_center()
         .gap_1()
         .cursor_pointer()
-        .on_click(on_toggle)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            toggle(name, cx);
+            cx.notify();
+        }))
         .child(title(name))
         .child(
             Icon::new(chevron)

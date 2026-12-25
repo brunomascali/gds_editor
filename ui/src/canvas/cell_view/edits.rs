@@ -3,7 +3,7 @@ use gpui_kit::{App, Context};
 
 use crate::{
     canvas::cell_view::CellView,
-    editing::{action::Action, placement::Carried},
+    editing::{action::Action, clipboard, placement::Carried},
     rendering::grid,
 };
 
@@ -20,9 +20,9 @@ impl CellView {
         });
     }
 
-    pub fn copy_to_clipboard(&mut self, cx: &App) {
+    pub fn copy_to_clipboard(&self, cx: &mut App) {
         if !self.selected.is_empty() {
-            self.clipboard = self.selected_elements(cx);
+            clipboard::copy(self.selected_elements(cx), self.db_unit(cx), cx);
         }
     }
 
@@ -35,7 +35,8 @@ impl CellView {
         if self.is_locked() {
             return;
         }
-        let Some(carried) = Carried::by_the_middle(self.clipboard.clone()) else {
+        let Some(carried) = Carried::by_the_middle(clipboard::contents(self.db_unit(cx), cx))
+        else {
             return;
         };
         for layer in carried.elements.iter().filter_map(Element::layer) {

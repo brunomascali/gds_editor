@@ -3,8 +3,8 @@ mod backdrop;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
-    ClickEvent, Context, Div, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    App, ClickEvent, Context, Div, EventEmitter, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     component::{
         ActiveTheme, Sizable,
@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    files::{self, OnOpen, recent},
+    files::{self, recent},
     panels::menus,
     start::backdrop::Backdrop,
     theme::colors,
@@ -40,18 +40,22 @@ struct Row {
     age: Option<String>,
 }
 
+pub enum StartEvent {
+    Browse,
+    Open(PathBuf),
+}
+
 pub struct StartScreen {
     title: &'static str,
     rows: Vec<Row>,
     backdrop: Option<Backdrop>,
-    on_open: OnOpen,
     focus_handle: FocusHandle,
 }
 
+impl EventEmitter<StartEvent> for StartScreen {}
+
 impl StartScreen {
-    pub fn new(on_open: OnOpen, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let recent = recent_rows();
         let (title, rows) = if recent.is_empty() {
             ("Examples", example_rows())
@@ -62,13 +66,12 @@ impl StartScreen {
             title,
             rows,
             backdrop: Backdrop::load(),
-            on_open,
-            focus_handle,
+            focus_handle: cx.focus_handle(),
         }
     }
 
-    fn choose_file(&self, window: &mut Window, cx: &mut Context<Self>) {
-        files::choose_file(Path::new("."), self.on_open.clone(), window, cx);
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
     }
 
     fn row(&self, index: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -85,8 +88,8 @@ impl StartScreen {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|row| row.bg(rgb(colors::ROW_HOVER)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                files::open_path(path.clone(), this.on_open.clone(), window, cx);
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(StartEvent::Open(path.clone()));
             }))
             .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx))
             .child(
@@ -163,9 +166,6 @@ impl Render for StartScreen {
         let muted = cx.theme().muted_foreground;
         div()
             .track_focus(&self.focus_handle)
-            .on_action(
-                cx.listener(|this, _: &files::Open, window, cx| this.choose_file(window, cx)),
-            )
             .size_full()
             .relative()
             .overflow_hidden()
@@ -216,9 +216,9 @@ impl Render for StartScreen {
                                     .cursor_pointer()
                                     .icon(IconName::FolderOpen)
                                     .label("Open GDS")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.choose_file(window, cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(StartEvent::Browse)),
+                                    ),
                             )
                             .child(div().text_color(muted).child("Ctrl+O")),
                     )

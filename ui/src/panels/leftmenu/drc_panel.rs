@@ -306,7 +306,7 @@ impl Render for DrcPanel {
         let cell_view = self.cell_view.read(cx);
         let status = cell_view.drc_status();
         let color = status_color(status, cx);
-        let rows = self.cell_view.clone();
+        let rows = self.cell_view.downgrade();
 
         div()
             .id("drc-panel")
@@ -341,7 +341,9 @@ impl Render for DrcPanel {
             .child(div().flex_1().min_h_0().px_2().pb_2().child(tree(
                 &self.tree,
                 move |index, entry, _, _, cx| {
-                    tree_row(index, entry, &rows, cx).unwrap_or_else(|| ListItem::new(index))
+                    rows.upgrade()
+                        .and_then(|cell_view| tree_row(index, entry, &cell_view, cx))
+                        .unwrap_or_else(|| ListItem::new(index))
                 },
             )))
     }

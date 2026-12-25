@@ -324,6 +324,24 @@ impl Element {
             Element::Text(text) => text.translate(offset),
         }
     }
+
+    pub fn scale(&mut self, factor: f64) {
+        let scaled = |length: i32| (f64::from(length) * factor).round() as i32;
+        let scaled_point = |p: Point| Point::new(scaled(p.x), scaled(p.y));
+        for p in self.points_mut() {
+            *p = scaled_point(*p);
+        }
+        match self {
+            Element::Path(path) => path.width = scaled(path.width),
+            Element::SRef(SRef {
+                array: Some(array), ..
+            }) => {
+                array.column_span = scaled_point(array.column_span);
+                array.row_span = scaled_point(array.row_span);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Path {
@@ -655,6 +673,39 @@ mod tests {
             unreachable!()
         };
         assert_eq!(path.coordinates, vec![Point::new(0, 3), Point::new(3, 3)]);
+    }
+
+    #[test]
+    fn scale_changes_every_length() {
+        let mut path = Element::Path(Path {
+            width: 50,
+            coordinates: vec![Point::new(-20, 0), Point::new(125, 40)],
+            ..Default::default()
+        });
+        let mut array = Element::SRef(SRef {
+            position: Point::new(30, 10),
+            array: Some(Array {
+                columns: 2,
+                rows: 1,
+                column_span: Point::new(200, 0),
+                row_span: Point::new(0, 100),
+            }),
+            ..Default::default()
+        });
+        path.scale(0.1);
+        array.scale(10.);
+        assert!(matches!(path, Element::Path(Path { width: 5, .. })));
+        assert_eq!(path.points(), [Point::new(-2, 0), Point::new(13, 4)]);
+        assert_eq!(array.points(), [Point::new(300, 100)]);
+        let Element::SRef(SRef {
+            array: Some(array), ..
+        }) = array
+        else {
+            unreachable!()
+        };
+        assert_eq!((array.columns, array.rows), (2, 1));
+        assert_eq!(array.column_span, Point::new(2000, 0));
+        assert_eq!(array.row_span, Point::new(0, 1000));
     }
 
     #[test]

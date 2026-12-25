@@ -24,7 +24,8 @@ icon_assets!(
         Layers,
         Redo2,
         Type,
-        Waypoints
+        Waypoints,
+        X
     ]
 );
 
@@ -95,6 +96,8 @@ mod tests {
             IconName::Layers,
             IconName::ChevronRight,
             IconName::ChevronDown,
+            IconName::Plus,
+            IconName::X,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");

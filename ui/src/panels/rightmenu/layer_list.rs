@@ -17,21 +17,18 @@ use crate::{
     },
 };
 
+const TITLE: &str = "Layers";
 const HIDDEN_OPACITY: f32 = 0.45;
 const NUMBER_WIDTH_PX: f32 = 26.;
 
 pub struct LayerList {
     cell_view: Entity<CellView>,
-    open: bool,
 }
 
 impl LayerList {
     pub fn new(cell_view: Entity<CellView>, cx: &mut Context<Self>) -> Self {
         cx.observe(&cell_view, |_, _, cx| cx.notify()).detach();
-        Self {
-            cell_view,
-            open: true,
-        }
+        Self { cell_view }
     }
 
     fn header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -39,15 +36,7 @@ impl LayerList {
         let cell_view = self.cell_view.clone();
 
         section::header()
-            .child(section::collapsible_title(
-                "Layers",
-                self.open,
-                cx.listener(|this, _, _, cx| {
-                    this.open = !this.open;
-                    cx.notify();
-                }),
-                cx,
-            ))
+            .child(section::collapsible_title(TITLE, cx))
             .child(
                 visibility_toggle("toggle_all_layers_visibility", visible, cx)
                     .tooltip(if visible {
@@ -184,7 +173,7 @@ impl Render for LayerList {
             .flex()
             .flex_col()
             .child(self.header(cx))
-            .when(self.open, |list| {
+            .when(section::is_open(TITLE, cx), |list| {
                 list.child(
                     div()
                         .id("layer-list")
