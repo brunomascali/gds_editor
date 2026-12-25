@@ -9,18 +9,19 @@ use gpui_kit::{
 };
 
 use crate::{
-    bottombar::BottomBar,
-    cell_view::CellView,
-    colors,
-    label_editor::LabelEditor,
-    leftmenu::{
-        LeftMenu, cell_selector::CellSelector, drc_panel::DrcPanel, properties::Properties,
+    canvas::{cell_view::CellView, label_editor::LabelEditor, selection_bar::SelectionBar},
+    editing::placement::PlacementPreview,
+    files,
+    panels::{
+        bottombar::BottomBar,
+        leftmenu::{
+            LeftMenu, cell_selector::CellSelector, drc_panel::DrcPanel, properties::Properties,
+        },
+        menubar::{self, MenuBar},
+        rightmenu::{RightMenu, layer_list::LayerList, transistor_list::TransistorList},
+        toolbar::{self, Toolbar},
     },
-    menubar::{self, MenuBar},
-    placement::PlacementPreview,
-    rightmenu::{RightMenu, layer_list::LayerList, transistor_list::TransistorList},
-    selection_bar::SelectionBar,
-    toolbar::{self, Toolbar},
+    theme::colors,
 };
 
 pub struct Editor {
@@ -92,9 +93,9 @@ impl Render for Editor {
             move |window: &mut Window, cx: &mut App| command(&cell_view, window, cx)
         };
         let (open, save, save_as) = (
-            command(menubar::open),
-            command(menubar::save),
-            command(menubar::save_as),
+            command(files::open),
+            command(files::save),
+            command(files::save_as),
         );
 
         let filled = StyleRefinement::default().size_full();
@@ -108,9 +109,9 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .bg(rgb(colors::BACKGROUND))
-            .on_action(move |_: &menubar::Open, window, cx| open(window, cx))
-            .on_action(move |_: &menubar::Save, window, cx| save(window, cx))
-            .on_action(move |_: &menubar::SaveAs, window, cx| save_as(window, cx))
+            .on_action(move |_: &files::Open, window, cx| open(window, cx))
+            .on_action(move |_: &files::Save, window, cx| save(window, cx))
+            .on_action(move |_: &files::SaveAs, window, cx| save_as(window, cx))
             .child(self.menu_bar.clone().cached(menu_bar_style))
             .child(self.toolbar.clone().cached(toolbar_style))
             .child(

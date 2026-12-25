@@ -1,36 +1,13 @@
-mod action;
-mod assets;
-mod backdrop;
-mod bottombar;
-mod cell_view;
-mod colors;
-mod coverage;
+mod canvas;
 mod drc;
+mod editing;
 mod editor;
-mod expanded;
-mod filepicker;
-mod gpu;
-mod grid;
-mod label_editor;
-mod labels;
-mod layers;
-mod leftmenu;
-mod live_drc;
-mod menubar;
-mod painter;
-mod placement;
-mod raster;
-mod recent;
-mod rightmenu;
-mod ruler;
-mod selection_bar;
-mod start_screen;
-mod stretch;
-mod toolbar;
+mod files;
+mod panels;
+mod rendering;
+mod start;
+mod theme;
 mod units;
-mod viewport;
-mod visibility_toggle;
-mod zoom_controls;
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -41,7 +18,13 @@ use gpui_kit::{
     rgb, size,
 };
 
-use crate::{editor::Editor, start_screen::StartScreen};
+use crate::{
+    editor::Editor,
+    files::recent,
+    rendering::gpu,
+    start::StartScreen,
+    theme::{assets, colors},
+};
 
 enum Root {
     Start(Entity<StartScreen>),
@@ -91,7 +74,7 @@ impl Render for Root {
 fn main() {
     gpu::prefer_hardware_on_wsl();
     let file = match std::env::args_os().nth(1).map(PathBuf::from) {
-        Some(path) => match menubar::read_library(&path) {
+        Some(path) => match files::read_library(&path) {
             Ok(library) => Some((library, path)),
             Err(error) => return eprintln!("{error}"),
         },
@@ -104,7 +87,7 @@ fn main() {
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
             colors::apply_theme(cx);
-            menubar::bind_keys(cx);
+            files::bind_keys(cx);
             let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
             gpui_kit::open_window(
                 WindowOptions {
